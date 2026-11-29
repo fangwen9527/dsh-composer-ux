@@ -34,24 +34,31 @@ export interface PillChoiceProps<T extends string> {
 }
 
 const base: CSSProperties = {
-  border: '0.5px solid var(--dsw-alias-border-l2)',
   background: 'transparent',
+  border: 'none',
+  borderRadius: 6,
   color: 'var(--dsw-alias-label-tertiary)',
-  borderRadius: 999,
   cursor: 'pointer',
   lineHeight: 1,
+  transition: 'background-color .14s cubic-bezier(.32,.72,0,1), color .14s cubic-bezier(.32,.72,0,1)',
   whiteSpace: 'nowrap',
 }
 
-/** 选中态只改边框与文字色，不用实色填充（见文件头说明）。 */
+/** 选中态 = 淡色底 + 主文字色（不用实色填充，见文件头）。 */
 const active: CSSProperties = {
   ...base,
-  border: '0.5px solid var(--dsw-alias-brand-primary)',
+  background: 'var(--dsw-alias-interactive-bg-hover)',
   color: 'var(--dsw-alias-label-primary)',
   fontWeight: 600,
 }
 
-/** 渲染一组互斥胶囊。 */
+/**
+ * 渲染一组互斥胶囊。
+ *
+ * 0.30.0：从一排各自带描边的小胶囊改成**一个**描边容器里分成几段。
+ * 面板里 15 条快捷指令各带一个这样的控件 —— 45 枚浮动胶囊看起来像一墙按钮；
+ * 收进一个容器后，每一行只剩一个控件，扫读时不会再和条目正文抢注意力。
+ */
 export function PillChoice<T extends string>({
   items, value, onChange, ariaLabel, compact = false,
 }: PillChoiceProps<T>) {
@@ -59,7 +66,15 @@ export function PillChoice<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flex: '0 0 auto' }}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 2,
+        padding: 2,
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 8,
+        flex: '0 0 auto',
+      }}
     >
       {items.map(item => (
         <button
@@ -70,7 +85,7 @@ export function PillChoice<T extends string>({
           style={{
             ...(value === item.id ? active : base),
             fontSize: compact ? 10 : 11,
-            padding: compact ? '3px 5px' : '4px 7px',
+            padding: compact ? '2px 5px' : '4px 8px',
           }}
           // 不让按钮抢走输入框里可能存在的选区（与工具行其它按钮一致）。
           onMouseDown={event => { event.preventDefault() }}

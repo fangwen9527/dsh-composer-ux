@@ -1,13 +1,16 @@
 /**
- * 「自检」卡（0.22.0，借鉴 dsh-ops 的 status/probe）。
+ * 「自检」（0.22.0，借鉴 dsh-ops 的 status/probe；0.30.0 改成表格式）。
  *
  * 为什么要有它：本插件的状态散在五处（设置页写入说明、面板提示、宿主日志、设置文档、
  * 以及"点了没反应"这种什么都不说的情况）。排障时没有一处能一次看全。
- * 这张卡点一下就把宿主半那份报告摊开（路由见 settings-contract 的 DOCTOR_API_PATH）。
+ * 这里点一下就拿到宿主半那份报告（路由见 settings-contract 的 DOCTOR_API_PATH）。
+ *
+ * 0.30.0：报告改成三列表格（标记 / 名称 / 详情），级别只影响标记那一小格的颜色 ——
+ * 原来整行都染色，八行读下来是一片花花绿绿，反而看不出哪一行真的有问题。
  */
 import { useCallback, useState } from 'react'
 import { DOCTOR_API_PATH } from '../settings-contract.ts'
-import { description, optHint } from './styles.ts'
+import { Note } from './ui-kit.tsx'
 
 /** 报告里的一行（与宿主半 doctor.ts 的 DoctorRow 同形）。 */
 export interface DoctorRow {
@@ -24,10 +27,10 @@ type State =
   | { readonly kind: 'error'; readonly message: string }
 
 const LEVEL_COLOR: Record<DoctorRow['level'], string> = {
-  ok: 'var(--dsw-alias-label-primary)',
-  info: 'var(--dsw-alias-label-secondary)',
-  warn: '#b26a00',
-  fail: '#c62828',
+  ok: 'var(--dsw-alias-label-tertiary)',
+  info: 'var(--dsw-alias-label-tertiary)',
+  warn: 'var(--dsw-alias-state-warn-primary)',
+  fail: 'var(--dsw-alias-state-error-primary)',
 }
 
 const LEVEL_MARK: Record<DoctorRow['level'], string> = { ok: '✓', info: '·', warn: '!', fail: '✗' }
@@ -50,7 +53,7 @@ function sanitizeRows(value: unknown): readonly DoctorRow[] {
   })
 }
 
-/** 自检卡。 */
+/** 自检。 */
 export function DoctorCard(): React.ReactElement {
   const [state, setState] = useState<State>({ kind: 'idle' })
 
@@ -79,35 +82,42 @@ export function DoctorCard(): React.ReactElement {
   }, [])
 
   return (
-    <>
-      <p style={description}>
-        把插件各处状态摊平成一张表：设置字段是否都在宿主 schema 里（不在的话开关拨不动）、
-        八栏开关、终端替换、请求头运行期覆盖、快捷指令本、通知凭据、解释层档位、运行环境。
-        这些都是<strong>只读</strong>检查，不会改动任何东西。
-      </p>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0' }}>
+    <div className="dsh-ux-stack">
+      <div className="dsh-ux-inline">
         <button
           type="button"
-          className="dsh-ux-restartButton"
+          className="dsh-ux-btn"
           disabled={state.kind === 'loading'}
-          onMouseDown={event => { event.preventDefault() }}
           onClick={run}
         >
-          {state.kind === 'loading' ? '自检中…' : '运行自检'}
+          {state.kind === 'loading' ? '自检中…' : (state.kind === 'ok' ? '重新自检' : '运行自检')}
         </button>
+        <span className="dsh-ux-mini">只读检查 · 不改任何设置</span>
       </div>
-      {state.kind === 'error' && <p style={optHint}>自检失败：{state.message}</p>}
+
+      {state.kind === 'error' && <p className="dsh-ux-hintError">自检失败：{state.message}</p>}
+
       {state.kind === 'ok' && (
-        <div>
+        <div className="dsh-ux-table">
           {state.rows.map(row => (
-            <div key={row.id} style={{ display: 'flex', gap: 6, margin: '4px 0' }}>
-              <span aria-hidden style={{ color: LEVEL_COLOR[row.level], flex: '0 0 auto' }}>{LEVEL_MARK[row.level]}</span>
-              <span style={{ flex: '0 0 auto', color: LEVEL_COLOR[row.level] }}>{row.label}</span>
-              <span style={{ color: 'var(--dsw-alias-label-secondary)', minWidth: 0 }}>{row.detail}</span>
+            <div key={row.id} className="dsh-ux-tableRow">
+              <span className="dsh-ux-level" style={{ color: LEVEL_COLOR[row.level] }} aria-hidden>
+                {LEVEL_MARK[row.level]}
+              </span>
+              <span className="dsh-ux-tableKey">{row.label}</span>
+              <span className="dsh-ux-tableValue">{row.detail}</span>
             </div>
           ))}
         </div>
       )}
-    </>
+
+      <Note label="这张表查什么">
+        <p>
+          设置字段是否都在宿主 schema 里（不在的话开关拨不动）、各栏开关、终端替换、
+          请求头运行期覆盖、快捷指令本、通知凭据、解释层档位、运行环境。
+        </p>
+        <p>全部是<strong>只读</strong>检查 —— 点多少次都不会改动任何东西。</p>
+      </Note>
+    </div>
   )
 }

@@ -637,8 +637,8 @@ console.log('7. 抬头那个「GitHub ↗」链接（两处地址不许分叉）
     section.includes('https://github.com/') ? '出现了硬编码地址' : '')
   check('新标签打开且不带 referrer',
     section.includes('target="_blank"') && /rel="noreferrer[^"]*"/.test(section))
-  check('样式表里定义了 .dsh-ux-cardLink（否则链接会难看/看不见）',
-    readFileSync('src/client/settings-style.ts', 'utf8').replace(/\r\n/g, '\n').includes('.dsh-ux-cardLink'))
+  check('样式表里定义了 .dsh-ux-link（否则链接会难看/看不见）',
+    readFileSync('src/client/settings-style.ts', 'utf8').replace(/\r\n/g, '\n').includes('.dsh-ux-link'))
 }
 
 console.log('8. 「重启 DSH」：在抬头右端、两步确认、靠 boot 号判断重启成功')
@@ -649,22 +649,26 @@ console.log('8. 「重启 DSH」：在抬头右端、两步确认、靠 boot 号
   const bundle = readFileSync('lib/client.js', 'utf8').replace(/\r\n/g, '\n')
 
   // 位置：按钮在 cardActions 里，且在 GitHub 链接**之前**（用源码顺序断言，不看注释）。
-  const actionsAt = section.indexOf('dsh-ux-cardActions')
+  const actionsAt = section.indexOf('<PageHead')
   const buttonAt = section.indexOf('<RestartButton restart={restart} />')
-  const linkAt = section.indexOf('className="dsh-ux-cardLink"')
+  const linkAt = section.indexOf('className="dsh-ux-link"')
   const bannerAt = section.indexOf('<RestartBanner restart={restart} />')
   check('按钮与 GitHub 链接同组（抬头右端），且按钮在链接左边',
     actionsAt > 0 && buttonAt > actionsAt && linkAt > buttonAt,
     `actions=${String(actionsAt)} button=${String(buttonAt)} link=${String(linkAt)}`)
   // 0.23.1：这条原来只验"在链接之后"，而横幅当时渲染在所有卡片之后 —— 放错了也照样绿。
   // 现在真的钉"抬头之后、第一张卡之前"。
-  const firstCardAt = section.indexOf('name="自检"')
+  // 0.30.0：第一栏是「键位」（自检挪到了「系统」组末尾 —— 排障入口不该占首屏）。
+  const firstCardAt = section.indexOf('name="键位"')
   check('❗确认条挂在抬头正下方（在第一张卡之前）',
     bannerAt > linkAt && firstCardAt > 0 && bannerAt < firstCardAt,
     `link=${String(linkAt)} banner=${String(bannerAt)} firstCard=${String(firstCardAt)}`)
   const noticeAt = section.indexOf("writeNotice !== ''")
-  check('写入失败提示留在卡片区末尾（不再和重启横幅同位置）',
-    noticeAt > firstCardAt, `notice=${String(noticeAt)} firstCard=${String(firstCardAt)}`)
+  const heroAt = section.indexOf('dsh-ux-heroName')
+  // 0.30.0：说明条紧跟总开关。它讲的是「下面某处拨了没反应」，摆在首屏才抬手看得见；
+  // 仍与重启横幅分开（那是两件事：一个是你主动点的重启，一个是被宿主拒了）。
+  check('写入失败提示紧跟总开关，且在所有分组之前',
+    noticeAt > heroAt && noticeAt < firstCardAt, `notice=${String(noticeAt)} hero=${String(heroAt)} firstCard=${String(firstCardAt)}`)
 
   // 两步确认：第一步只读状态，第二步才 POST。
   // 0.15.3：第一步改成多行（要带防跨站头），所以断言改成「这次读状态没写 method」。
@@ -688,8 +692,8 @@ console.log('8. 「重启 DSH」：在抬头右端、两步确认、靠 boot 号
 
   // 产物与样式表里真的有这套类名。中文在产物里是 \uXXXX（esbuild charset: ascii），
   // 所以这里只找 ASCII 标记（0.5.0 就栽在"拿中文去产物里搜"上）。
-  for (const cls of ['dsh-ux-cardActions', 'dsh-ux-restartButton', 'dsh-ux-restartBanner',
-    'dsh-ux-restartBannerFailed', 'dsh-ux-restartGo', 'dsh-ux-restartCancel']) {
+  for (const cls of ['dsh-ux-pageActions', 'dsh-ux-btn', 'dsh-ux-btnQuiet', 'dsh-ux-banner',
+    'dsh-ux-bannerError', 'dsh-ux-btnPrimary', 'dsh-ux-link']) {
     check(`产物与样式表都有 ${cls}`, bundle.includes(cls) && style.includes(`.${cls}`))
   }
   check('产物里带上了重启接口路径', bundle.includes('/composer-ux/restart'))
@@ -712,19 +716,26 @@ console.log('9. 「每一栏一个开关」：七张卡各一个 + 卡内开关�
   check('各折叠卡的卡级开关都读 activeSections 的结果', cardToggles >= 4, String(cardToggles))
   check('七栏的判据只有一处（activeSections(settings)），不在每个组件里各写一遍',
     section.includes('const sections = activeSections(settings)'))
-  check('未启用时概览上加前缀，一眼看得出这一栏没生效', section.includes('未启用 · '))
+  // 0.30.0：不再往概览前面加「未启用 · 」四个字 —— 芯片换成灰点 + 压暗，
+  // 一眼看得出这一栏没生效，而且不占那行本来就紧的字数。
+  check('未启用时概览芯片换成 off 态（灰点 + 压暗）',
+    section.includes("state={sections.keys ? 'on' : 'off'}")
+    && readFileSync('src/client/ui-kit.tsx', 'utf8').replace(/\r\n/g, '\n').includes("off ? 'off' : (props.state ?? 'plain')"))
 
-  check('设置面板的两个开关搬到标题行（MiniToggle）', section.includes('<MiniToggle'))
-  check('默认终端的三档搬到标题行（compact 胶囊）',
-    /controls=\{\(\s*<PillChoice\s+compact/.test(section))
+  // 0.30.0：行头只留「这一栏开不开」一个开关；边缘缩放属于栏内细节，回到正文里当一行。
+  check('设置面板：边缘缩放回到正文当一行开关（行头只有栏开关）',
+    /label="边缘缩放"[\s\S]{0,160}PANEL_RESIZE_FIELD/.test(section)
+    && !/controls=\{[\s\S]{0,80}边缘缩放/.test(section))
+  check('默认终端的三档搬到行头（小号分段控件）',
+    /controls=\{\(\s*<Segmented\s+small/.test(section))
 
   // 标题行里现在有按钮，不能再把整行包成一个 <button>（嵌套按钮是无效 HTML，点击也会冒泡成"展开"）。
-  check('标题行拆成"展开按钮 + 控件区"两个兄弟节点',
-    section.includes('className="dsh-ux-cardHeaderRow"')
-    && section.includes('className="dsh-ux-cardControls"')
-    && /<\/button>\s*<span className="dsh-ux-cardControls">/.test(section))
-  for (const cls of ['dsh-ux-cardHeaderRow', 'dsh-ux-cardControls', 'dsh-ux-miniToggle',
-    'dsh-ux-cardOff']) {
+  // 行头里现在也有按钮，不能再把整行包成一个 <button>（嵌套按钮是无效 HTML，点击也会冒泡成"展开"）。
+  // 0.30.0 起这条结构收在 ui-kit 的 FoldSection 里：开关画在 </button> **之后**。
+  const kit = readFileSync('src/client/ui-kit.tsx', 'utf8').replace(/\r\n/g, '\n')
+  check('行头拆成"展开按钮 + 开关"两个兄弟节点（开关不在按钮里）',
+    kit.includes('className={headClasses}') && /<\/button>\s*\{\(props\.controls/.test(kit))
+  for (const cls of ['dsh-ux-rowHead', 'dsh-ux-rowHeadCtl', 'dsh-ux-switch', 'dsh-ux-inset']) {
     check(`产物与样式表都有 ${cls}`, bundle.includes(cls) && style.includes(`.${cls}`))
   }
   for (const cls of ['dsh-ux-stripButton', 'dsh-ux-cardStrip']) {
@@ -867,33 +878,36 @@ console.log('11.1 「金额」0.10.0：节假日 / 峰谷提醒 / 余额 / 价�
     && card.includes('HOLIDAY_SOURCE_LABEL')
     && card.includes('holidayInfo.days.length'))
   check('0.11.0 节假日：自动获取的那份与内置取并集（浮层/宿主/设置页三处同源）',
-    card.includes('与内置表取并集后是'))
+    card.includes('effectiveHolidays(') && card.includes('与内置表取并集后'))
   check('0.11.0：卡里新增「计价说明」块，把浮层那三行静态说明接过来',
     card.includes('计价说明') && card.includes('PRICE_VERIFIED_AT') && card.includes('价格档：'))
   check('节假日只收 YYYY-MM-DD，坏行逐条点名（不静默丢）',
     card.includes('isDayKey(item)') && card.includes('这些不是合法日期'))
+  // 0.30.0：三个时机做成三枚可独立开关的按钮（`aria-pressed`），不再用勾选框 ——
+  // 它们**互相独立**，塞进分段控件（互斥）就是功能回归；这里连这一点一起钉住。
   check('峰谷提醒一组控件（启用 / 提前分钟 / 进峰前 / 离峰前 / 系统通知）',
-    ['启用峰谷提醒', '提前多少分钟提醒', '进入高峰前提醒', '离开高峰前提醒', '额外发浏览器通知']
-      .every(label => card.includes(`aria-label="${label}"`))
+    ['label="启用峰谷提醒"', 'aria-label="提前多少分钟提醒"'].every(snippet => card.includes(snippet))
+    && ['进峰前', '离峰前', '系统通知'].every(label => card.includes(`>${label}</button>`))
+    && (card.match(/aria-pressed=\{alert\./g) ?? []).length === 3
     && card.includes('setField(PEAK_ALERT_FIELD'))
   check('提前量钳在 1–60 分钟（写坏值不会落进设置）',
     card.includes('Math.min(60, Math.max(1, Math.round(value)))'))
   check('勾系统通知时先要授权（非安全上下文里 Notification 不存在也不炸）',
     card.includes("typeof Notification !== 'undefined'") && card.includes('Notification.requestPermission()'))
   check('余额：一个开关 + 一个刷新按钮，走 BALANCE_ENABLED_FIELD',
-    card.includes('aria-label="启用余额查询"') && card.includes('setField(BALANCE_ENABLED_FIELD')
-    && card.includes('onClick={balance.refresh}') && card.includes('disabled={!settings.balanceEnabled}'))
+    card.includes('label="启用余额查询"') && card.includes('setField(BALANCE_ENABLED_FIELD')
+    && card.includes('onClick={balance.refresh}') && card.includes('!settings.balanceEnabled'))
   check('两个同步按钮各自只同步一条路（官方价 / 第三方价目）',
     card.includes("sync.sync('official')") && card.includes("sync.sync('modelsDev')")
     && card.includes('同步官方价') && card.includes('同步第三方价目')
     && card.includes('disabled={sync.busy !== null}'))
   check('同步结果如实显示（失败走失败态样式，不谎报"已同步"）',
-    card.includes('style={sync.ok ? hintInfo : hintError}'))
+    card.includes("sync.ok ? 'dsh-ux-mini' : 'dsh-ux-hintError'"))
   check('卡内显式标出"抓失败不会覆盖本地数据"',
     card.includes('抓失败不会覆盖本地数据'))
   check('第三方模型行只有一档（平坦价），DeepSeek 行才两档',
     card.includes('const twoTier = isDeepSeekRoute(provider, model)')
-    && card.includes('(twoTier ? [true, false] : [false])'))
+    && card.includes('twoTier ? [true, false] : [false]'))
 
   check('价目同步：POST SYNC_API_PATH，body 是 { target }',
     admin.includes('usePriceSync') && admin.includes('fetch(SYNC_API_PATH, {')
@@ -917,14 +931,14 @@ console.log('11.1 「金额」0.10.0：节假日 / 峰谷提醒 / 余额 / 价�
     !admin.includes('setField'))
   // 0.10.0 后补：自动同步开关（默认关）与"内置快照价"的如实标注；0.11.0 起这把开关
   // **也管节假日**（同一个语义"这个插件可以自己出网"，没必要两个开关）。
-  check('自动同步：卡里一个复选框，写的是 PRICE_AUTO_SYNC_FIELD',
-    card.includes('aria-label="自动同步官方价与节假日"')
-    && card.includes('setField(PRICE_AUTO_SYNC_FIELD, event.target.checked)')
+  check('自动同步：一个开关，写的是 PRICE_AUTO_SYNC_FIELD',
+    card.includes('label="自动同步官方价与节假日"')
+    && card.includes('setField(PRICE_AUTO_SYNC_FIELD, next)')
     && card.includes('checked={settings.priceAutoSync}'))
   check('自动同步说清两件事的频率（价格每天一次、节假日每 30 天复核）',
-    card.includes('自动同步（价格每天一次、节假日每 30 天复核）'))
+    card.includes('价格每天一次') && card.includes('节假日每 30 天复核'))
   check('同步区状态行如实列出"节假日上次获取"与已有年份',
-    card.includes('法定节假日上次获取：') && card.includes('synced.holidayYears.join'))
+    card.includes('节假日：{stampText(synced?.holidaysAt)}') && card.includes('synced.holidayYears.join'))
   // 0.11.0：面板瘦身 —— 那三行说明的去留（用户 2026-09-29 要求"点开胶囊更简洁"）
   check('0.11.0 面板：快照行与峰谷判定段已从浮层移走（设置页留一份）',
     // ⚠️ 这里只查"代码里还在不在"：文件头的注释里刻意留着"刊例价快照行"这个说法（记录改动），

@@ -1,13 +1,24 @@
 /**
- * 设置页「输入体验」。
+ * 设置页「输入体验」（0.30.0 版式重做）。
  *
- * 版式对齐社区插件 @linxin666/dsh-web-all 的「Web 插件」页：
- *   顶部常显：中文名 + 一行描述（内嵌英文包名 dsh-composer-ux）+ 总开关；
- *   其下三个栏目（键位 / 右键菜单 / 设置面板）为折叠卡，标题行只放一句
- *   概览，长说明与具体控件都在展开后的内容区里；默认全部折叠、不记忆。
+ * ## 这一版的排法
+ *
+ *   页头：标题 + 一句描述 + 右上角〔刷新 / 重启 / GitHub / 官网〕
+ *   卡片：只有一块 —— 总开关「启用输入增强」
+ *   分组：输入 · 界面 · 费用 · 系统
+ *   每一栏：一行标题（右侧是「概览芯片 + 开关 + 箭头」），点开是明细块
+ *   明细块里：普通设置行 + 一个「说明」折叠（长解释全去那里）
+ *
+ * 三条规定（改版式时不要破）：
+ *
+ * 1. **同时只开一栏**。八栏全展开会立刻变回 0.29.x 那种读不完的长页；
+ *    这里用一个 `openKey` 管住，点开新的就收起旧的。
+ * 2. **卡片面上不许出现整段解释**。每栏只留一行 ≤ 40 字的灰字 + 一颗概览芯片；
+ *    口径、边界、代价这些一律进 `<Note>`（默认收起）或 `?` 气泡。
+ * 3. **逻辑一个都不许丢**。这一版只改"怎么摆"，字段、写入、校验、重启状态机、
+ *    自检、同步、余额、节假日全部原样保留 —— 它们的行为有测试钉着。
  */
 import React, { useEffect, useRef, useState, type CSSProperties } from 'react'
-import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SettingsSectionOwnerProps } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { DoctorCard } from './DoctorCard.tsx'
@@ -46,19 +57,11 @@ import { AddPromptRow } from './AddPromptRow.tsx'
 import { CostCardBody } from './CostCard.tsx'
 import { OptimizerPromptEditor } from './OptimizerPromptEditor.tsx'
 import { InsertModeControl } from './InsertModeControl.tsx'
-import { PillChoice } from './PillChoice.tsx'
-import {
-  HIT_DIGITS,
-} from './stats-line.ts'
+import { HIT_DIGITS } from './stats-line.ts'
 import { effectiveHolidays } from '../pricing.ts'
+import { evaluateRecordedKey, displayChord, type ChordEvent } from './chords.ts'
 import {
-  evaluateRecordedKey, displayChord, type ChordEvent,
-} from './chords.ts'
-import {
-  hintError, hintInfo, kbd, pill, pillActive, rowDesc, textInput,
-} from './styles.ts'
-import {
-  Card, CardChevron, CardTitle, GroupLabel, Row, Segmented,
+  Card, Chip, FoldSection, Group, Hint, Kbd, Note, PageHead, Row, Segmented, Switch,
 } from './ui-kit.tsx'
 
 /** 设置页注入面。 */
@@ -118,69 +121,31 @@ export type SettingsSectionProps = SettingsSectionOwnerProps & {
   actions: SettingsSectionInjected['actions']
 }
 
-/**
- * 可折叠栏目：标题行左侧是展开按钮（整块可点），右侧是**这一栏的开关**与从属控件；
- * 默认折叠且不记忆展开状态（每次打开设置页都回到折叠）。
- *
- * 外观（描边 / 圆角 / 底色 / hover / 未启用虚线）全部来自 ui-kit 的 Card。
- * 标题行仍留在这个文件里拼：它必须是"展开按钮 + 控件区"两个**兄弟**节点 ——
- * 在 <button> 里再塞开关，点开关会连卡片一起展开，而且按钮套按钮是无效 HTML。
- * 这条结构同时被 test/client-registration.mjs 钉着（源码里要有 `</button>` 紧跟
- * `dsh-ux-cardControls` 这一段），所以 Card 只收 head、不替调用方决定标题行怎么拆。
- */
-function FoldCard(props: {
-  name: string
-  summary: string
-  /** 标题行里 `?` 的悬停说明：写这一栏"管什么、不管什么"，别重复概览那句话。 */
+// ── 行级小复合件 ───────────────────────────────────────────────────────────
+
+/** 开关行：左文字 + 右开关（可选一枚动作按钮在开关左边）。 */
+function ToggleRow(props: {
+  label: string
+  desc?: string
   hint?: string
-  /** 这一栏的开关（六栏都有）。关掉时概览前会加「未启用 · 」，卡片描边变虚线。 */
-  toggle?: { readonly checked: boolean; readonly onChange: (next: boolean) => void; readonly disabled?: boolean }
-  /** 标题行右侧、开关左边的从属控件（三档 / 小开关）。 */
-  controls?: React.ReactNode
-  children: React.ReactNode
+  checked: boolean
+  onChange: (next: boolean) => void
+  /** 可选的动作按钮（例如「清空结果框状态」）。 */
+  action?: { label: string; onClick: () => void }
 }) {
-  const [open, setOpen] = useState(false)
-  const off = props.toggle !== undefined && props.toggle.checked === false
   return (
-    <Card
-      open={open}
-      off={off}
-      head={(
-        <div className="dsh-ux-cardHeaderRow">
-          <button
-            type="button"
-            className="dsh-ux-cardHeader"
-            aria-expanded={open}
-            onClick={() => { setOpen(current => !current) }}
-          >
-            <CardTitle
-              name={props.name}
-              hint={props.hint}
-              summary={off ? `未启用 · ${props.summary}` : props.summary}
-            />
-            <CardChevron open={open} />
-          </button>
-          <span className="dsh-ux-cardControls">
-            {props.controls}
-            {props.toggle !== undefined && (
-              <Switch
-                small
-                label={`${props.name}：启用这一栏`}
-                checked={props.toggle.checked}
-                disabled={props.toggle.disabled === true}
-                onChange={props.toggle.onChange}
-              />
-            )}
-          </span>
-        </div>
+    <Row title={props.label} desc={props.desc} hint={props.hint}>
+      {props.action !== undefined && (
+        <button type="button" className="dsh-ux-btn" onClick={props.action.onClick}>
+          {props.action.label}
+        </button>
       )}
-    >
-      {open && <div className="dsh-ux-cardBody">{props.children}</div>}
-    </Card>
+      <Switch label={props.label} checked={props.checked} onChange={props.onChange} />
+    </Row>
   )
 }
 
-/** 键位行：当前值 + 预设 + 录制 + 清除。 */
+/** 键位行：当前值胶囊 + 预设 + 录制 + 清除。 */
 function KeyRow(props: {
   title: string
   desc: string
@@ -188,10 +153,8 @@ function KeyRow(props: {
   presets: readonly string[]
   conflict: (chord: string) => boolean
   onChange: (chord: string) => void
-  /** 展开区里的第一行：不画上边框（内容区自己有一条分隔线）。 */
-  first?: boolean
 }) {
-  const { title, desc, value, presets, conflict, onChange, first } = props
+  const { title, desc, value, presets, conflict, onChange } = props
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -232,140 +195,44 @@ function KeyRow(props: {
     return () => { window.removeEventListener('keydown', onKeyDown, true) }
   }, [recording, conflict, onChange])
 
+  // 当前值就是某个预设时，选中态已经说明了一切 —— 不再额外摆一枚 Kbd（同一句话不说两遍）。
+  // 只有"自定义录制出来的键"（不在预设里）才补一枚 Kbd 显示它。
+  const custom = value !== '' && !presets.includes(value)
   return (
-    <Row title={title} desc={desc} first={first} stacked>
-      <span style={kbd}>{displayChord(value)}</span>
-      {!recording && presets.map(preset => (
-        <button
-          key={preset}
-          type="button"
-          style={value === preset ? pillActive : pill}
-          onClick={() => { setError(null); onChange(preset) }}
-        >
-          {displayChord(preset)}
-        </button>
-      ))}
+    <Row title={title} desc={desc} block>
+      {custom && <Kbd>{displayChord(value)}</Kbd>}
+      {!recording && (
+        <Segmented
+          small
+          ariaLabel={`${title}：常用预设`}
+          items={presets.map(preset => ({ id: preset, label: displayChord(preset) }))}
+          value={value}
+          onChange={chord => { setError(null); onChange(chord) }}
+        />
+      )}
       {!recording && value !== '' && (
-        <button type="button" style={pill} onClick={() => { setError(null); onChange('') }}>
+        <button type="button" className="dsh-ux-btn" onClick={() => { setError(null); onChange('') }}>
           清除
         </button>
       )}
       <button
         type="button"
-        style={recording ? pillActive : pill}
+        className={recording ? 'dsh-ux-btn dsh-ux-btnOn' : 'dsh-ux-btn'}
         onClick={() => { setRecording(true); setError(null) }}
       >
         {recording ? '请按下新组合键…' : '自定义…'}
       </button>
       {recording && (
-        <button type="button" style={pill} onClick={() => { setRecording(false); setError(null) }}>
-          Esc 取消
+        <button type="button" className="dsh-ux-btn" onClick={() => { setRecording(false); setError(null) }}>
+          取消
         </button>
       )}
-      {error !== null && (
-        <span style={{ color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 }}>{error}</span>
-      )}
+      {error !== null && <span className="dsh-ux-hintError">{error}</span>}
     </Row>
   )
 }
 
-/**
- * 开关（胶囊滑块）。
- *
- * 抽出来是因为它现在有两个尺码：卡片内容区里用 `md`（36×20），折叠卡**标题行**里
- * 用 `sm`（30×16，跟 11px 的标题字一行放得下）。开关画两遍迟早会分叉。
- */
-function Switch(props: {
-  checked: boolean
-  onChange: (next: boolean) => void
-  /** 无障碍名字（标题行里的开关没有可见文字，必须给）。 */
-  label: string
-  small?: boolean
-  /** 置灰不可点（平台不支持时用；比如「自启动」在非 Windows 上）。 */
-  disabled?: boolean
-}) {
-  const { checked, onChange, label, small = false, disabled = false } = props
-  const width = small ? 30 : 36
-  const height = small ? 16 : 20
-  const knob = small ? 12 : 14
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      title={label}
-      onClick={() => { onChange(!checked) }}
-      style={{
-        width,
-        height,
-        borderRadius: 999,
-        border: '0.5px solid var(--dsw-alias-border-l2)',
-        cursor: 'pointer',
-        background: checked
-          ? 'var(--dsw-alias-button-primary-fill)'
-          : 'var(--dsw-alias-interactive-bg-hover)',
-        position: 'relative',
-        flex: '0 0 auto',
-        padding: 0,
-      }}
-    >
-      <span
-        style={{
-          position: 'absolute',
-          top: small ? 1 : 2,
-          left: checked ? width - knob - (small ? 1 : 2) : (small ? 1 : 2),
-          width: knob,
-          height: knob,
-          borderRadius: '50%',
-          background: checked
-            ? 'var(--dsw-alias-label-primary-foreground)'
-            : 'var(--dsw-alias-label-secondary)',
-          transition: 'left 0.12s ease',
-        }}
-      />
-    </button>
-  )
-}
-
-/** 标题行里的"文字 + 小开关"（「导航滚动」「边缘缩放」这类）。 */
-function MiniToggle(props: {
-  label: string
-  checked: boolean
-  onChange: (next: boolean) => void
-}) {
-  return (
-    <span className="dsh-ux-miniToggle">
-      <span className="dsh-ux-miniToggleLabel">{props.label}</span>
-      <Switch small label={props.label} checked={props.checked} onChange={props.onChange} />
-    </span>
-  )
-}
-
-/** 开关行。 */
-function ToggleRow(props: {
-  label: string
-  desc?: string
-  checked: boolean
-  onChange: (next: boolean) => void
-  /** 可选的动作按钮（例如「清空结果框状态」）。 */
-  action?: { label: string; onClick: () => void }
-  /** 展开区里的第一行：不画上边框。 */
-  first?: boolean
-}) {
-  const { label, desc, checked, onChange, action, first } = props
-  return (
-    <Row title={label} desc={desc} first={first}>
-      {action !== undefined && (
-        <button type="button" style={pill} onClick={action.onClick}>{action.label}</button>
-      )}
-      <Switch label={label} checked={checked} onChange={onChange} />
-    </Row>
-  )
-}
-
-/** 文本字段行：标题 + 说明 + 输入框（可选动作按钮）。
- *  输入过程中只改本地草稿，失焦或回车才落盘——避免每敲一个字就写一次配置文件。 */
+/** 文本字段行：标题 + 输入框（+ 可选动作按钮）。失焦或回车才落盘。 */
 function TextFieldRow(props: {
   title: string
   desc: string
@@ -373,11 +240,9 @@ function TextFieldRow(props: {
   placeholder?: string
   maxLength: number
   onChange: (next: string) => void
-  action?: { label: string; onClick: () => void }
-  /** 展开区里的第一行：不画上边框。 */
-  first?: boolean
+  action?: { label: string; onClick: () => void; disabled?: boolean }
 }) {
-  const { title, desc, value, placeholder, maxLength, onChange, action, first } = props
+  const { title, desc, value, placeholder, maxLength, onChange, action } = props
   const [draft, setDraft] = useState(value)
   const focused = useRef(false)
 
@@ -392,38 +257,44 @@ function TextFieldRow(props: {
   }
 
   return (
-    <Row title={title} desc={desc} first={first} stacked>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
-        <input
-          type="text"
-          value={draft}
-          placeholder={placeholder ?? ''}
-          maxLength={maxLength}
-          spellCheck={false}
-          autoCorrect="off"
-          autoCapitalize="off"
-          onFocus={() => { focused.current = true }}
-          onChange={event => { setDraft(event.target.value) }}
-          onBlur={() => { focused.current = false; commit() }}
-          onKeyDown={event => {
-            if (event.key !== 'Enter') return
-            event.preventDefault()
-            commit()
-            event.currentTarget.blur()
-          }}
-          style={textInput}
-        />
-        {action !== undefined && (
-          <button type="button" style={pill} onClick={action.onClick}>{action.label}</button>
-        )}
-      </div>
+    <Row title={title} desc={desc} block>
+      <input
+        type="text"
+        className="dsh-ux-field"
+        value={draft}
+        placeholder={placeholder ?? ''}
+        maxLength={maxLength}
+        spellCheck={false}
+        autoCorrect="off"
+        autoCapitalize="off"
+        onFocus={() => { focused.current = true }}
+        onChange={event => { setDraft(event.target.value) }}
+        onBlur={() => { focused.current = false; commit() }}
+        onKeyDown={event => {
+          if (event.key !== 'Enter') return
+          event.preventDefault()
+          commit()
+          event.currentTarget.blur()
+        }}
+      />
+      {action !== undefined && (
+        <button
+          type="button"
+          className="dsh-ux-btn"
+          disabled={action.disabled === true}
+          onClick={action.onClick}
+        >
+          {action.label}
+        </button>
+      )}
     </Row>
   )
 }
 
-/** 快捷指令编辑区：本地草稿 + 显式保存（避免每敲一个字就写一次配置文件）。 */
+// ── 快捷指令编辑器 ────────────────────────────────────────────────────────
+
 /**
- * 快捷指令编辑器（0.3.0 起的分类两级结构）。
+ * 快捷指令编辑器（分类两级结构）。
  *
  * 编辑在**本地草稿**上做：草稿用 `prompt-book.ts` 那套纯函数改（与服务端同一套逻辑），
  * 只有点「保存修改」才整本写回 —— 否则每敲一个字就是一次 HTTP + 一次原子写。
@@ -463,22 +334,15 @@ function QuickPromptsEditor(props: {
   const saving = props.status === 'saving'
   const failed = props.status !== '' && props.status !== 'saving'
 
-  const rowBox: CSSProperties = {
-    display: 'flex', flexDirection: 'column', gap: 6,
-    padding: 8, borderRadius: 8,
-    border: '0.5px solid var(--dsw-alias-border-l2)',
-    background: 'var(--dsw-alias-bg-layer-1)',
-  }
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="dsh-ux-stack">
       {/* 分类切换 + 新增 */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+      <div className="dsh-ux-inline">
         {draft.categories.map(category => (
           <button
             key={category.id}
             type="button"
-            style={category.id === current?.id ? pillActive : pill}
+            className={category.id === current?.id ? 'dsh-ux-btn dsh-ux-btnOn' : 'dsh-ux-btn'}
             onClick={() => { setActiveId(category.id) }}
           >
             {category.name}（{category.prompts.length}）
@@ -486,86 +350,89 @@ function QuickPromptsEditor(props: {
         ))}
         <input
           type="text"
+          className="dsh-ux-field"
           value={newName}
           placeholder="新分类名"
           maxLength={QUICK_CATEGORY_NAME_MAX}
           spellCheck={false}
           onChange={event => { setNewName(event.target.value) }}
-          style={{ ...textInput, flex: '0 0 110px' }}
+          style={{ flex: '0 0 120px', width: 120 }}
         />
         <button
           type="button"
-          style={pill}
+          className="dsh-ux-btn"
           disabled={draft.categories.length >= QUICK_CATEGORY_MAX}
           onClick={() => {
             edit(withCategoryAdded(draft, newName === '' ? DEFAULT_CATEGORY_NAME : newName))
             setNewName('')
           }}
         >
-          + 加分类
+          + 分类
         </button>
       </div>
 
       {current === undefined && (
-        <p style={rowDesc}>还没有分类。先加一个分类，再往里放条目。</p>
+        <p className="dsh-ux-hintText">还没有分类。先加一个分类，再往里放条目。</p>
       )}
 
       {current !== undefined && (
         <>
           {/* 当前分类：改名 / 换位 / 删除 */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <div className="dsh-ux-inline">
             <input
               type="text"
+              className="dsh-ux-field"
               value={current.name}
               aria-label="分类名"
               maxLength={QUICK_CATEGORY_NAME_MAX}
               spellCheck={false}
               onChange={event => { edit(withCategoryRenamed(draft, current.id, event.target.value)) }}
-              style={{ ...textInput, flex: '0 0 150px' }}
+              style={{ flex: '0 0 160px', width: 160 }}
             />
-            <button type="button" style={pill} title="分类上移" onClick={() => { edit(withCategoryMoved(draft, current.id, -1)) }}>↑</button>
-            <button type="button" style={pill} title="分类下移" onClick={() => { edit(withCategoryMoved(draft, current.id, 1)) }}>↓</button>
+            <button type="button" className="dsh-ux-btn" title="分类上移" onClick={() => { edit(withCategoryMoved(draft, current.id, -1)) }}>↑</button>
+            <button type="button" className="dsh-ux-btn" title="分类下移" onClick={() => { edit(withCategoryMoved(draft, current.id, 1)) }}>↓</button>
             <button
               type="button"
-              style={pill}
+              className="dsh-ux-btn"
               title="删除这个分类（连同它里面的条目）"
               onClick={() => { edit(withCategoryRemoved(draft, current.id)) }}
             >
-              ✕ 删除分类
+              删除分类
             </button>
-            <span style={rowDesc}>{current.prompts.length} / {QUICK_PROMPT_MAX} 条</span>
+            <span className="dsh-ux-mini">{current.prompts.length} / {QUICK_PROMPT_MAX} 条</span>
           </div>
 
           {current.prompts.map(prompt => (
-            <div key={prompt.id} style={rowBox}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <div key={prompt.id} className="dsh-ux-promptCard">
+              <div className="dsh-ux-inline">
                 <input
                   type="text"
+                  className="dsh-ux-field"
                   value={prompt.label}
                   placeholder="名称，如：仅说明原因"
                   maxLength={QUICK_LABEL_MAX}
                   spellCheck={false}
                   onChange={event => { edit(withPromptPatched(draft, current.id, prompt.id, { label: event.target.value })) }}
-                  style={{ ...textInput, flex: '0 0 150px' }}
+                  style={{ flex: '0 0 160px', width: 160 }}
                 />
                 <InsertModeControl
                   label={prompt.label}
                   mode={insertModeOf(prompt)}
                   onChange={mode => { edit(withInsertMode(draft, prompt.id, mode)) }}
                 />
-                <span style={{ flex: 1 }} />
-                <button type="button" style={pill} title="上移" onClick={() => { edit(withPromptMoved(draft, current.id, prompt.id, -1)) }}>↑</button>
-                <button type="button" style={pill} title="下移" onClick={() => { edit(withPromptMoved(draft, current.id, prompt.id, 1)) }}>↓</button>
-                <button type="button" style={pill} title="删除这条" onClick={() => { edit(withPromptRemoved(draft, current.id, prompt.id)) }}>✕</button>
+                <span className="dsh-ux-push" />
+                <button type="button" className="dsh-ux-btn" title="上移" onClick={() => { edit(withPromptMoved(draft, current.id, prompt.id, -1)) }}>↑</button>
+                <button type="button" className="dsh-ux-btn" title="下移" onClick={() => { edit(withPromptMoved(draft, current.id, prompt.id, 1)) }}>↓</button>
+                <button type="button" className="dsh-ux-btn" title="删除这条" onClick={() => { edit(withPromptRemoved(draft, current.id, prompt.id)) }}>删除</button>
               </div>
               <textarea
+                className="dsh-ux-field dsh-ux-fieldArea"
                 value={prompt.prompt}
-                placeholder="提示词正文：点击该条目时插入输入框；勾了「默认插入」则在发送时自动附加到消息末尾"
+                placeholder="提示词正文：点击该条目时插入输入框；标了「每次」则在发送时自动附加到消息末尾"
                 maxLength={QUICK_TEXT_MAX}
                 spellCheck={false}
                 rows={Math.min(4, Math.max(2, Math.ceil(prompt.prompt.length / 46)))}
                 onChange={event => { edit(withPromptPatched(draft, current.id, prompt.id, { prompt: event.target.value })) }}
-                style={{ ...textInput, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 }}
               />
             </div>
           ))}
@@ -580,10 +447,10 @@ function QuickPromptsEditor(props: {
         </>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <div className="dsh-ux-inline">
         <button
           type="button"
-          style={dirty ? pillActive : pill}
+          className={dirty ? 'dsh-ux-btn dsh-ux-btnPrimary' : 'dsh-ux-btn'}
           disabled={!dirty || saving}
           onClick={() => {
             // 先把正文为空的条目剔掉**并说明**：净化端也会丢它们，但若让用户自己发现
@@ -603,52 +470,39 @@ function QuickPromptsEditor(props: {
         >
           {saving ? '保存中…' : (dirty ? '保存修改' : '已保存')}
         </button>
-        <button type="button" style={pill} onClick={() => { props.onReload() }}>重新读取</button>
-        <button type="button" style={pill} onClick={() => { props.onReset() }}>恢复内置 9 条</button>
-        <span style={rowDesc}>
-          共 {counts.categories} 个分类 · {counts.prompts} 条 · 每次 {counts.always} 条 · 仅首次 {counts.first} 条
-          {note === '' ? '' : ` · ${note}`}
-          {failed ? ` · ${props.status}` : ''}
-        </span>
+        <button type="button" className="dsh-ux-btn" onClick={() => { props.onReload() }}>重新读取</button>
+        <button type="button" className="dsh-ux-btn" onClick={() => { props.onReset() }}>恢复内置 9 条</button>
       </div>
-      <p style={rowDesc}>
-        数据存在 <code>~/.dsh/quick-prompts.json</code>（与会话、项目无关，可单独备份或手工编辑，
-        改完点「重新读取」即可加载）。
+      <p className="dsh-ux-mini">
+        共 {counts.categories} 个分类 · {counts.prompts} 条 · 每次 {counts.always} 条 · 仅首次 {counts.first} 条
+        {note === '' ? '' : ` · ${note}`}
+        {failed ? ` · ${props.status}` : ''}
       </p>
     </div>
   )
 }
 
-/** 候选按钮的样式：与胶囊同源，但要能显示长路径。 */
-const candidatePill: CSSProperties = {
-  ...pill,
-  textAlign: 'left',
-  maxWidth: '100%',
-  overflowWrap: 'anywhere',
-  lineHeight: 1.4,
-}
+// ── 默认终端 ──────────────────────────────────────────────────────────────
 
 /**
- * 「默认终端」卡片内容（Windows：把终端的 pwsh 换成 Git Bash）。
+ * 「默认终端」内容（Windows：把终端的 pwsh 换成 Git Bash）。
  *
- * 与其它卡片的区别：状态、候选表、当前生效 shell 三项都是**宿主半**写的
+ * 与其它栏的区别：状态、候选表、当前生效 shell 三项都是**宿主半**写的
  * （settings 里的 terminalStatus / terminalCandidates / terminalEffective，见 HOST_OWNED_FIELDS），
  * 这里只读展示；用户能改的只有「档位」与「路径」两项。
  */
 function DefaultTerminalBody(props: {
   readonly settings: ComposerUxSettings
   readonly setField: (field: SettingsField, value: unknown) => void
-  /** 档位胶囊已经搬到折叠卡标题行时传 true（内容区不再重复一份）。 */
-  readonly hideMode?: boolean
 }) {
-  const { settings, setField, hideMode = false } = props
+  const { settings, setField } = props
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const candidates = settings.terminalCandidates
 
   if (settings.terminalEffective === 'unsupported') {
     return (
-      <p style={hintInfo}>
+      <p className="dsh-ux-hintText">
         本插件只在 Windows 上接管终端（Windows 上 DSH 默认给模型的是 PowerShell）。当前平台不需要它，
         这里的设置不会生效。
       </p>
@@ -675,23 +529,7 @@ function DefaultTerminalBody(props: {
 
   return (
     <>
-      {!hideMode && (
-      <Row
-        title="终端工具"
-        desc={TERMINAL_MODES.find(item => item.id === settings.terminalMode)?.hint ?? ''}
-        first
-        stacked
-      >
-        <Segmented
-          items={TERMINAL_MODES}
-          value={settings.terminalMode}
-          onChange={mode => { setField(TERMINAL_MODE_FIELD, mode) }}
-          ariaLabel="终端工具"
-        />
-      </Row>
-      )}
-
-      {settings.terminalMode !== 'pwsh' && (<>
+      {settings.terminalMode !== 'pwsh' && (
         <TextFieldRow
           title="Git Bash 路径"
           desc="留空 = 用自动探测到的那一个（先找 git，再由同一个安装反推 bash）"
@@ -699,44 +537,46 @@ function DefaultTerminalBody(props: {
           placeholder="留空 = 自动"
           maxLength={400}
           onChange={next => { setField(TERMINAL_BASH_PATH_FIELD, next) }}
-          action={{ label: busy ? '探测中…' : '自动发现', onClick: () => { void discover() } }}
+          action={{ label: busy ? '探测中…' : '自动发现', onClick: () => { void discover() }, disabled: busy }}
         />
-        {candidates.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
-            {candidates.map(candidate => (
-              <button
-                key={candidate.path}
-                type="button"
-                title={candidate.path}
-                style={candidate.path === settings.terminalBashPath ? { ...candidatePill, ...pillActive } : candidatePill}
-                onClick={() => { setField(TERMINAL_BASH_PATH_FIELD, candidate.path) }}
-              >
-                {candidate.label}：{candidate.path}{candidate.explicit ? '（你填的）' : ''}
-              </button>
-            ))}
-          </div>
-        )}
-        {note !== '' && <p style={hintInfo}>{note}</p>}
-      </>)}
-
-      <p style={hintInfo}>
-        状态：{settings.terminalStatus === '' ? '等待宿主半探测…' : settings.terminalStatus}
-      </p>
-      <p style={hintInfo}>
-        · 换成 Git Bash 后，模型看到的终端工具就叫 bash（命令按 bash/POSIX 写），PowerShell 那个工具
-        会从它的工具列表里消失 —— 一个会话只面对一个终端工具。
-      </p>
-      <p style={hintInfo}>
-        · 改档位会立刻重新下发给正在跑的会话。但会话历史里可能还留着旧工具名：如果哪儿报了
-        unknown tool 之类的错，让模型改用 bash 重试即可，不影响会话本身。
-      </p>
-      <p style={hintInfo}>
-        · 只对 Windows 生效；WSL 的 bash.exe 会被主动排除（它把 D:\ 这类路径解释成 /mnt/d，与模型手里的
-        Windows 工作目录不兼容）。沙箱、审批、超时与输出截断的行为与 DSH 自带终端一致。
-      </p>
+      )}
+      {candidates.length > 0 && (
+        <div className="dsh-ux-stack" style={{ paddingBottom: 10 }}>
+          {candidates.map(candidate => (
+            <button
+              key={candidate.path}
+              type="button"
+              title={candidate.path}
+              className={candidate.path === settings.terminalBashPath ? 'dsh-ux-btn dsh-ux-btnOn' : 'dsh-ux-btn'}
+              style={{ justifyContent: 'flex-start', height: 'auto', padding: '6px 10px', textAlign: 'left', whiteSpace: 'normal', wordBreak: 'break-all' }}
+              onClick={() => { setField(TERMINAL_BASH_PATH_FIELD, candidate.path) }}
+            >
+              {candidate.label}：{candidate.path}{candidate.explicit ? '（你填的）' : ''}
+            </button>
+          ))}
+        </div>
+      )}
+      <Row title="宿主半的状态" desc={settings.terminalStatus === '' ? '等待宿主半探测…' : settings.terminalStatus} />
+      {note !== '' && <p className="dsh-ux-hintText">{note}</p>}
+      <Note label="换成 Git Bash 之后会发生什么">
+        <p>
+          模型看到的终端工具就叫 <strong>bash</strong>（命令按 bash/POSIX 写），PowerShell 那个工具
+          会从它的工具列表里消失 —— 一个会话只面对一个终端工具。
+        </p>
+        <p>
+          改档位会立刻重新下发给正在跑的会话。但会话历史里可能还留着旧工具名：如果哪儿报了
+          unknown tool 之类的错，让模型改用 bash 重试即可，不影响会话本身。
+        </p>
+        <p>
+          只对 Windows 生效；WSL 的 bash.exe 会被主动排除（它把 D:\ 这类路径解释成 /mnt/d，与模型手里的
+          Windows 工作目录不兼容）。沙箱、审批、超时与输出截断的行为与 DSH 自带终端一致。
+        </p>
+      </Note>
     </>
   )
 }
+
+// ── 重启 DSH ──────────────────────────────────────────────────────────────
 
 /**
  * 「重启 DSH」：抬头右端一枚按钮 + 抬头正下方的确认条。
@@ -921,16 +761,14 @@ function useRestart(): RestartController {
   return { stage, detail, blocked, ask, confirm, cancel }
 }
 
-/** 抬头右端那枚按钮（在 GitHub 链接左边）。 */
-/** 凭据打码（与宿主 redactSecret 同规则）。设置页可能被投屏或截图，token 不能被看全。 */
-/** 抬头右端那枚按钮（在 GitHub 链接左边）。 */
+/** 页头右端的「重启 DSH」（在 GitHub 链接左边）。 */
 function RestartButton({ restart }: { readonly restart: RestartController }) {
   const busy = restart.stage === 'restarting' || restart.stage === 'asking'
   const blocked = restart.blocked
   return (
     <button
       type="button"
-      className="dsh-ux-restartButton"
+      className="dsh-ux-btnQuiet"
       disabled={busy || blocked !== null}
       title={blocked === null
         ? '重启 DSH：让宿主半的新代码（默认终端、键位 schema）生效。点一下会先让你确认一次。'
@@ -943,26 +781,21 @@ function RestartButton({ restart }: { readonly restart: RestartController }) {
 }
 
 /**
- * 抬头右端那枚「刷新」按钮（在「重启 DSH」左边）。
+ * 页头右端的「刷新」。
  *
  * 为什么值得有一枚：插件的**客户端半**（设置页 / 右键菜单 / 键位拦截 / 快捷指令面板）
  * 是随页面 bundle 走的，改完只要重新加载页面就生效，**根本不需要重启宿主**。
  * 而「重启 DSH」在官方安装的桌面版里不可能生效 —— 宿主是 Electron 应用，
- * 重放不出可用的启动命令（2026-09-25 实测：`_boot.log` 反复报「无法定位 dsh CLI」，
- * 重启helper 的日志自 09-23 起一条没有）。于是"想让改动生效"这件事在桌面版里
- * 就没了下手处，这枚按钮补的正是这个缺口。
+ * 重放不出可用的启动命令。于是"想让改动生效"这件事在桌面版里就没了下手处，
+ * 这枚按钮补的正是这个缺口。
  *
- * 它只做一件事：`location.reload()`。不发请求、不碰宿主、**不打断正在跑的会话**
- * （会话在宿主侧活着，刷新只重建界面）。
- *
- * 复用 `.dsh-ux-restartButton` 的观感：那是"抬头小胶囊"这一套样式，类名被
- * `test/client-registration.mjs` 钉着（改名会撞护栏），而且两枚并排必须长得一样。
+ * 它只做一件事：`location.reload()`。不发请求、不碰宿主、**不打断正在跑的会话**。
  */
 function RefreshButton({ busy }: { readonly busy: boolean }) {
   return (
     <button
       type="button"
-      className="dsh-ux-restartButton"
+      className="dsh-ux-btnQuiet"
       disabled={busy}
       title="刷新页面：让插件客户端半的新代码（设置页 / 右键菜单 / 键位 / 快捷指令面板）生效。不重启 DSH、不打断正在跑的会话。"
       onClick={() => { window.location.reload() }}
@@ -972,29 +805,36 @@ function RefreshButton({ busy }: { readonly busy: boolean }) {
   )
 }
 
-/** 抬头正下方的确认条（市场那个「N 项变更需重启」横幅的位置）。 */
+/** 页头正下方的确认条（市场那个「N 项变更需重启」横幅的位置）。 */
 function RestartBanner({ restart }: { readonly restart: RestartController }) {
   if (restart.stage === 'idle') return null
   const failed = restart.stage === 'failed'
   return (
-    <div className={failed ? 'dsh-ux-restartBanner dsh-ux-restartBannerFailed' : 'dsh-ux-restartBanner'}>
-      <span className="dsh-ux-restartBannerText">{restart.detail}</span>
+    <div className={failed ? 'dsh-ux-banner dsh-ux-bannerError' : 'dsh-ux-banner'} role="status">
+      <span className="dsh-ux-bannerText">{restart.detail}</span>
       {restart.stage === 'asking' && (
-        <span className="dsh-ux-restartBannerActions">
-          <button type="button" className="dsh-ux-restartGo" onClick={() => { restart.confirm() }}>确认重启</button>
-          <button type="button" className="dsh-ux-restartCancel" onClick={() => { restart.cancel() }}>取消</button>
+        <span className="dsh-ux-bannerActions">
+          <button type="button" className="dsh-ux-btn dsh-ux-btnPrimary" onClick={() => { restart.confirm() }}>
+            确认重启
+          </button>
+          <button type="button" className="dsh-ux-btn" onClick={() => { restart.cancel() }}>
+            取消
+          </button>
         </span>
       )}
       {failed && (
-        <span className="dsh-ux-restartBannerActions">
-          <button type="button" className="dsh-ux-restartCancel" onClick={() => { restart.cancel() }}>知道了</button>
+        <span className="dsh-ux-bannerActions">
+          <button type="button" className="dsh-ux-btn" onClick={() => { restart.cancel() }}>
+            知道了
+          </button>
         </span>
       )}
     </div>
   )
 }
 
-/** 设置页主体。 */
+// ── 设置页主体 ────────────────────────────────────────────────────────────
+
 export function SettingsSection({ useLive, useBook, useBookStatus, useWriteNotice, actions }: SettingsSectionProps) {
   const settings = useLive(item => item)
   const book = useBook(item => item)
@@ -1002,17 +842,25 @@ export function SettingsSection({ useLive, useBook, useBookStatus, useWriteNotic
   /** '' = 写入正常；其余是"被拒 / 写了但运行时没变"的说明（见 client.tsx 的 setField）。 */
   const writeNotice = useWriteNotice(item => item)
   const [conflict, setConflict] = useState<string | null>(null)
-  // 重启按钮在抬头、确认条在抬头正下方 —— 两处要读同一份状态，所以状态提到这一层。
+  // 重启按钮在页头、确认条在页头正下方 —— 两处要读同一份状态，所以状态提到这一层。
   const restart = useRestart()
   /**
-   * 六栏各自的开关状态（总开关 + 栏开关），六张卡的标题行与内容都读它。
+   * 同时只开一栏：八栏全展开会立刻变回读不完的长页。
+   * `null` = 全收起（每次打开设置页都是这个状态，不记忆）。
+   */
+  const [openKey, setOpenKey] = useState<string | null>(null)
+  const fold = (id: string) => ({
+    open: openKey === id,
+    onToggle: () => { setOpenKey(current => (current === id ? null : id)) },
+  })
+  /**
+   * 各栏各自的开关状态（总开关 + 栏开关）。
    *
    * 单项都走 `activeSections` 而不是在这里各写一遍 `settings.enabled && …`：
    * 漏掉总闸是这套两层级开关最容易犯的错，判据只能有一处。
    */
   const sections = activeSections(settings)
-  // 第九栏「自启动」：开关的真相在注册表里（宿主读），这里只持有"读到的那一份"。
-  // 提到这一层是因为卡头的开关在 FoldCard 里，而正文要读同一份状态。
+  // 「自启动」：开关的真相在注册表里（宿主读），这里只持有"读到的那一份"。
   const [autostartEnabled, setAutostartEnabled] = useState(false)
   const autostart = useAutostart(setAutostartEnabled)
 
@@ -1030,464 +878,428 @@ export function SettingsSection({ useLive, useBook, useBookStatus, useWriteNotic
     ? `「${displayChord(conflict)}」已被另一侧占用，请先为另一侧选择其它按键。`
     : null
 
-  const keySummary = `发送 ${displayChord(settings.sendKey)} · 换行 ${displayChord(settings.newlineKey)}`
-  // 尺寸没存过时（全新 profile 就是这种）不能把 `undefined×undefined` 摆出来 ——
-  // 2026-10-10 在 0.2.1-alpha.2 的干净 profile 上真机看到过。这时如实说"用官方默认"。
+  const keySummary = `${displayChord(settings.sendKey)} · ${displayChord(settings.newlineKey)}`
+  // 尺寸没存过时（全新 profile 就是这种）不能把 `undefined×undefined` 摆出来。
   const panelSize = typeof settings.panelWidth === 'number' && typeof settings.panelHeight === 'number'
     ? `${settings.panelWidth}×${settings.panelHeight}`
-    : '尺寸用官方默认'
-  const panelSummary = `边缘缩放 ${settings.panelResize ? '开' : '关'} · ${panelSize}`
+    : '官方默认'
+  const panelSummary = `边缘缩放${settings.panelResize ? '开' : '关'} · ${panelSize}`
   /** 左侧「全局面板」的折叠状态（插件自有存储，见 nav-fold-store.ts）。 */
   const navFold = useNavFold()
   const quickCounts = bookCounts(book)
-  const quickSummary = `${quickCounts.categories} 个分类 · ${quickCounts.prompts} 条`
-    + ` · 每次 ${quickCounts.always} · 仅首次 ${quickCounts.first}`
-    + ` · 优化档位 ${OPTIMIZER_TIERS.find(item => item.id === settings.optimizerTier)?.label ?? '高级'}`
-  // 终端卡片的概览：直接复用宿主半写回来的状态（'已生效：…' / '没找到可用的 bash' 这类）。
-  // 「这一栏没启用」优先于宿主半的状态 —— 没开的时候状态行写的是"未启用"，但那句话在概览里
-  // 不如「未启用」四个字直白（FoldCard 会再加一次前缀，所以这里只给被关掉时的档位描述）。
+  const tierLabel = OPTIMIZER_TIERS.find(item => item.id === settings.optimizerTier)?.label ?? '高级'
+  const quickSummary = `${quickCounts.prompts} 条 · ${quickCounts.categories} 分类 · ${tierLabel}`
+  // 终端栏的概览：直接复用宿主半写回来的状态（'已生效：…' / '没找到可用的 bash' 这类）。
   const terminalSummary = sections.terminal === false
     ? (settings.terminalMode === 'pwsh' ? '保持 PowerShell' : '打开后接管终端')
     : settings.terminalEffective === 'unsupported'
       ? '非 Windows：不需要'
       : settings.terminalMode === 'pwsh'
-        ? '当前：保持 PowerShell'
-        : (settings.terminalEffective === 'bash' ? '当前：Git Bash' : '当前：PowerShell（未接管）')
-  // 统计行卡片的概览。这一栏只有一个开关（是否三位小数），所以概览就是它的状态。
-  const statsSummary = `${HIT_DIGITS} 位小数`
-  // 金额卡片的概览：这一栏没有开关，概览就是它唯一的状态展示 —— 用户扫一眼就知道
-  // "我到底有没有覆盖过价、节假日改没改、价目同步过没有"。三件事都摆在这一行里。
+        ? 'PowerShell'
+        : (settings.terminalEffective === 'bash' ? 'Git Bash' : 'PowerShell（未接管）')
+  // 金额栏的概览：用户扫一眼就知道"我到底有没有覆盖过价、节假日改没改、价目同步过没有"。
   const costSummary = (() => {
     const models = settings.priceOverrides === undefined ? [] : Object.keys(settings.priceOverrides)
-    const price = models.length === 0 ? '按官方刊例价估算' : `已覆盖 ${models.length} 个模型的单价`
-    /**
-     * 节假日（0.11.0 有三种来源）：概览只报**非默认**的那两种 ——
-     * 手填 → "自定义节假日 N 天"；自动获取 → "节假日自动 N 天"；
-     * 默认（内置表）不占字，与金额浮层那条"只在非默认时出现"同一个态度。
-     */
+    const price = models.length === 0 ? '官方刊例价' : `覆盖 ${models.length} 个模型`
     const holidays = effectiveHolidays(settings.peakHolidays, settings.syncedPrices?.holidays)
     const holidayText = holidays.source === 'manual'
-      ? ` · 自定义节假日 ${holidays.days.length} 天`
+      ? ` · 自定义 ${holidays.days.length} 天`
       : holidays.source === 'auto'
         ? ` · 节假日自动 ${holidays.autoCount} 天`
         : ''
     const synced = settings.syncedPrices
     const count = synced?.modelsDevCount
     const sync = count === undefined
-      ? (synced?.eras === undefined || synced.eras.length === 0 ? '' : ` · 已同步 ${synced.eras.length} 个价格档`)
-      : ` · 第三方价目 ${count} 个模型`
+      ? (synced?.eras === undefined || synced.eras.length === 0 ? '' : ` · 已同步 ${synced.eras.length} 档`)
+      : ` · 第三方 ${count} 个模型`
     return `${price}${holidayText}${sync}`
   })()
 
   return (
-    <div className="dsh-ux-settings" style={{ padding: '4px 2px' }}>
-      {/* 顶部常显区：中文名 + 内嵌英文包名的一行描述 + 总开关。
-          它不折叠（没有展开态），所以只用卡片外观、不走 FoldCard 那一套受控状态。 */}
-      <section className="dsh-ux-card dsh-ux-cardTop">
-        <div className="dsh-ux-cardHeaderStatic">
-          <span className="dsh-ux-cardHeadText">
-            <h2 className="dsh-ux-cardName">输入体验</h2>
-            <p className="dsh-ux-cardDescription">
-              dsh-composer-ux · 主聊天输入框的键位、快捷指令与设置面板；设置即时生效并持久保存。
-            </p>
-          </span>
-          {/*
-            「重启 DSH」放在抬头右端、GitHub 链接左边：这是设置页第一眼就扫到的位置，
-            而它要解决的问题（宿主半改了要重启才生效）恰好是用户点进设置页时最想做的事。
-            确认条就在这排按钮下面（RestartBanner，0.23.1 修正了位置）。
-          */}
-          <span className="dsh-ux-cardActions">
-            {/*
-              顺序：刷新 → 重启 → GitHub。轻的在前、重的在后（刷新只需重新加载页面，
-              重启会真的换掉宿主进程），与两枚按钮各自的风险一致。
-              重启在确认中 / 重启中时刷新一起禁用：那时用户手上有一件未决的事，
-              刷新会把它连同确认条一起冲掉。
-            */}
+    <div className="dsh-ux-settings">
+      <PageHead
+        title="输入体验"
+        desc="dsh-composer-ux · 输入框键位、快捷指令、侧边栏与用量费用"
+        actions={(
+          <>
             <RefreshButton busy={restart.stage === 'restarting' || restart.stage === 'asking'} />
             <RestartButton restart={restart} />
-            {/*
-              仓库入口：用真实的 <a>（新标签打开、不带 referrer），地址来自契约里的 REPO_URL ——
-              客户端不许硬编码第二份地址，否则改了仓库两处会分叉（有测试盯着）。
-            */}
-            <a
-              className="dsh-ux-cardLink"
-              href={REPO_URL}
-              target="_blank"
-              rel="noreferrer noopener"
-              title="在 GitHub 上查看这个插件（新标签打开）"
-            >
-              GitHub <span aria-hidden="true">↗</span>
+            <a className="dsh-ux-link" href={REPO_URL} target="_blank" rel="noreferrer noopener" title="在 GitHub 上查看这个插件（新标签打开）">
+              GitHub ↗
             </a>
-            {/*
-              官网入口：与上面的仓库入口同一个位置、同一套样式（0.16.5，用户要求）。
-              放右边是为了不打乱既有约定「重启按钮在链接左边」。
-            */}
-            <a
-              className="dsh-ux-cardLink"
-              href={SITE_URL}
-              target="_blank"
-              rel="noreferrer noopener"
-              title="打开 DSH 官网（新标签）"
-            >
-              官网 <span aria-hidden="true">↗</span>
+            <a className="dsh-ux-link" href={SITE_URL} target="_blank" rel="noreferrer noopener" title="打开 DSH 官网（新标签）">
+              官网 ↗
             </a>
-          </span>
-        </div>
-        {/*
-          0.23.1：确认条**必须在抬头正下方**（用户 2026-10-15 的截图：点上面的按钮、确认条在
-          所有卡片之后冒出来，离得太远；重启会打断正在跑的会话，这条确认不能让人找不到）。
-          想把它挪回卡片后面的话，先看 test/client-registration.mjs 里那条顺序断言。
-        */}
-        <RestartBanner restart={restart} />
-        {/* 0.22.0 自检：纯只读检查，所以这张卡没有开关。 */}
-        <FoldCard
-          name="自检"
-          hint="只读取、不改任何设置；表里的每一行都能在源码里找到对应位置。"
-          summary="把插件各处状态摊成一张表（字段 / 开关 / 终端 / 快捷指令 / 环境）"
-        >
-          <DoctorCard />
-        </FoldCard>
-        {/* 0.23.0 自启动：开关的 checked 用**宿主读回来的注册表事实**，不是本地意图。 */}
-        <FoldCard
-          name="自启动"
-          hint="以注册表为准：这里显示的是宿主当前读到的状态，不是上次点了什么。两个运行时各写各的启动项，互不覆盖。"
-          summary={autostart.state?.supported === false
-            ? '仅 Windows 支持（登录时自动拉起当前这个运行时）'
-            : autostartEnabled ? '开启中 · 登录 Windows 时自动拉起当前这个运行时' : '登录时自动拉起当前这个运行时'}
-          toggle={{
-            checked: autostartEnabled,
-            disabled: autostart.state?.supported === false,
-            onChange: next => { autostart.set(next) },
-          }}
-        >
-          <AutostartCard view={autostart} />
-        </FoldCard>
-        {/*
-          写入失败 / 写了但没生效的说明条：**留在卡片区末尾**（用户 2026-10-15 选定）。
-          为什么不跟重启横幅一起挪到上面：它的触发点是**卡片里的开关**（在卡片区中下部拨动时，
-          用户看到的只有"开关不动"，**一句提示都没有**，排查只能靠翻宿主日志。
-          所以这条横幅的作用是让下一次同类故障当场说得出话（判据见 client.tsx 的 setField）。
-        */}
-        {writeNotice !== '' && (
-          <div className="dsh-ux-restartBanner dsh-ux-restartBannerFailed" role="status">
-            <span className="dsh-ux-restartBannerText">设置未生效：{writeNotice}</span>
-            <span className="dsh-ux-restartBannerActions">
-              <button type="button" className="dsh-ux-restartCancel" onClick={() => { actions.dismissNotice() }}>
-                知道了
-              </button>
-            </span>
-          </div>
+          </>
         )}
-        <div className="dsh-ux-cardBody">
-          <ToggleRow
-            first
+      />
+      {/*
+        0.23.1：确认条**必须在页头正下方**（用户 2026-10-15 的截图：点上面的按钮、确认条在
+        所有卡片之后冒出来，离得太远；重启会打断正在跑的会话，这条确认不能让人找不到）。
+      */}
+      <RestartBanner restart={restart} />
+
+      {/* 总开关：全页唯一一张卡。关掉时下面四组整体不渲染（与本页保留用于重新开启）。 */}
+      <Card>
+        <div className="dsh-ux-heroRow">
+          <div>
+            <h2 className="dsh-ux-heroName">启用输入增强</h2>
+            <p className="dsh-ux-heroDesc">
+              键位、快捷指令、右键菜单、面板缩放与用量显示的总开关。
+              关闭后输入框恢复 DSH 原生行为，所有设置值保留。
+            </p>
+          </div>
+          <Switch
             label="启用输入增强"
-            desc="关闭后键位、右键菜单与设置面板滚动/缩放全部停用（本页保留用于重新开启）"
             checked={settings.enabled}
             onChange={next => { actions.setField(ENABLED_FIELD, next) }}
           />
-          {!settings.enabled && (
-            <p style={hintInfo}>
-              已停用：发送/换行键位、右键菜单、设置面板滚动与边缘缩放均不再生效，输入框恢复 DSH 原生行为。
-              打开上方开关即可一键恢复；所有设置值仍保留。
-            </p>
-          )}
         </div>
-      </section>
+      </Card>
+
+      {/*
+        写入失败 / 写了但没生效的说明条：**留在最上面**（紧跟总开关）。
+        它的触发点是下面各栏里的开关；拨了没反应时必须有话说（判据见 client.tsx 的 setField）。
+      */}
+      {writeNotice !== '' && (
+        <div className="dsh-ux-banner dsh-ux-bannerError" role="status" style={{ marginTop: 12 }}>
+          <span className="dsh-ux-bannerText">设置未生效：{writeNotice}</span>
+          <span className="dsh-ux-bannerActions">
+            <button type="button" className="dsh-ux-btn" onClick={() => { actions.dismissNotice() }}>
+              知道了
+            </button>
+          </span>
+        </div>
+      )}
 
       {settings.enabled && (<>
-      <FoldCard
-        name="键位"
-        hint="只管输入框里的发送与换行。未绑定的 Enter 系按键不会触发发送或换行；中文输入法组合期间不受影响。"
-        summary={keySummary}
-        toggle={{
-          checked: sections.keys,
-          onChange: next => { actions.setField(KEYS_ENABLED_FIELD, next) },
-        }}
-      >
-        <p className="dsh-ux-lead">
-          支持常用预设，也可以点击「自定义…」后直接按下任意组合键录制（Esc 取消，Backspace 清除）。
-          未绑定的 Enter 系按键不会触发发送或换行；Ctrl+Enter / ⌘+Enter 未被绑定时保留原「加速提交」行为；
-          中文输入法组合期间不受影响。
-        </p>
-        <KeyRow
-          first
-          title="发送键"
-          desc="按下后发送当前输入"
-          value={settings.sendKey}
-          presets={SEND_PRESETS}
-          conflict={chord => chord !== '' && chord === settings.newlineKey}
-          onChange={chord => { setKey('send', chord) }}
-        />
-        <KeyRow
-          title="换行键"
-          desc="按下后在输入内换行"
-          value={settings.newlineKey}
-          presets={NEWLINE_PRESETS}
-          conflict={chord => chord !== '' && chord === settings.sendKey}
-          onChange={chord => { setKey('newline', chord) }}
-        />
-        {conflictHint !== null && <p style={hintError}>{conflictHint}</p>}
-        <div style={{ marginTop: 10 }}>
-          <button
-            type="button"
-            style={pill}
-            onClick={() => { setConflict(null); actions.resetAll() }}
+        {/* ══ 输入 ══════════════════════════════════════════════════════════ */}
+        <Group title="输入">
+          <FoldSection
+            name="键位"
+            summary={keySummary}
+            state={sections.keys ? 'on' : 'off'}
+            hint="只管输入框里的发送与换行。未绑定的 Enter 系按键不会触发发送或换行；中文输入法组合期间不受影响。"
+            toggle={{
+              checked: sections.keys,
+              onChange: next => { actions.setField(KEYS_ENABLED_FIELD, next) },
+            }}
+            {...fold('keys')}
           >
-            恢复默认
-          </button>
-        </div>
-      </FoldCard>
-
-      <FoldCard
-        name="快捷指令"
-        hint="这里管清单内容与附加规则；输入框工具行里那个按钮只是入口。附加规则按列表顺序拼接，输入框里不提前显示。"
-        summary={quickSummary}
-        toggle={{
-          checked: sections.quick,
-          onChange: next => { actions.setField(QUICK_ENABLED_FIELD, next) },
-        }}
-      >
-        <p className="dsh-ux-lead">
-          输入框工具行里那个「快捷指令」按钮点开就是这张清单：点条目把内容插入输入框。
-          每条右侧的三选一决定<strong>发送时怎么附加</strong>：
-          「关」= 只插入不附加；「每次」= 每次发送都附加到消息<strong>末尾</strong>；
-          「仅首次」= 只在<strong>这个会话的第一条消息</strong>上附加（之后不再附加，刷新页面也不会重复）。
-          多条按列表顺序拼接，输入框里不提前显示。
-          「优化提示词」会用另一个 AI 把输入框里的话整理成一条能直接发出去的清晰指令，
-          结果直接写回输入框（Ctrl+Z 可还原）——不会污染当前对话，也不占你的对话轮次。
-          0.6.0 起它不再"自由改写"：它只能产出<strong>能指回你原话某一句话</strong>的条目，
-          宿主逐条做字面比对，对不上就丢掉那一条并在状态行里记账 ——
-          所以"替你发明一条你没说过的需求"在结构上做不到。下面可以改每一档用的提示词。
-        </p>
-        <Row
-          title="优化强度"
-          desc={OPTIMIZER_TIERS.find(item => item.id === settings.optimizerTier)?.hint ?? ''}
-          first
-          stacked
-        >
-          <Segmented
-            items={OPTIMIZER_TIERS}
-            value={settings.optimizerTier}
-            onChange={tier => { actions.setField(OPTIMIZER_TIER_FIELD, tier) }}
-            ariaLabel="优化强度"
-          />
-        </Row>
-        <ToggleRow
-          label="携带会话上下文"
-          desc="优化时把当前会话最近的往来（各 4 条、共约 1600 字）一并交给模型，用来消歧义 —— 比如“它那个也改一下”里的“它”指谁。关掉就只按草稿本身优化。上下文只发给你自己配置的那条模型路由；它只用于理解，不能当引文依据。"
-          checked={settings.optimizerContext}
-          onChange={next => { actions.setField(OPTIMIZER_CONTEXT_FIELD, next) }}
-        />
-
-        <ToggleRow
-          label="记录每轮优化台账"
-          desc="每轮往 $DSH_HOME/composer-ux/optimize-log.jsonl 追加一条元数据：档位、草稿字数、上下文规模、条目数、丢弃条数与原因、是否重试或回落、耗时、路由、成败 —— 只记数字与原因，不记一个字原文。看：node scripts/recap.mjs；清空：node scripts/recap.mjs --clear"
-          checked={settings.optimizerLedger}
-          onChange={next => { actions.setField(OPTIMIZER_LEDGER_FIELD, next) }}
-        />
-
-        <ToggleRow
-          label="重启后保留结果框"
-          desc="打开后，结果框这一份状态（成品正文、条目、逐字引文、发起时的草稿）会存进 $DSH_HOME/composer-ux/optimize-dock.json，下次启动或刷新页面时恢复 —— 否则重启一次 DSH 就丢了刚跑出来的成品，再看要再花一次模型调用。⚠ 这份文件里**有内容**（与 quick-prompts.json 同性质）；只记元数据的那份是上面的逐轮台账。"
-          checked={settings.optimizeKeepDock}
-          onChange={next => { actions.setField(OPTIMIZE_KEEP_DOCK_FIELD, next) }}
-          action={{ label: '清空结果框状态', onClick: actions.clearDockState }}
-        />
-        <ToggleRow
-          label="优化时允许只读查证项目文件"
-          desc="打开后解释层可以调 read / glob / grep 看一眼项目的实际内容（限定本会话工作目录内、只读、单文件 ≤200KB、每轮 ≤3 次调用、总共 ≤3 轮、总时限 20 秒，越界直接拒绝）。默认关：工具轮次要花时间与 token。⚠ 查到的内容**不能当引文**：条目的 quote 仍必须出自你的原话，装配层会逐条校验。"
-          checked={settings.optimizeReadTools}
-          onChange={next => { actions.setField(OPTIMIZE_READ_TOOLS_FIELD, next) }}
-        />
-        <OptimizerPromptEditor
-          tier={settings.optimizerTier}
-          value={settings[optimizerPromptFieldOf(settings.optimizerTier) as keyof ComposerUxSettings] as string}
-          onChange={next => { actions.setField(optimizerPromptFieldOf(settings.optimizerTier) as SettingsField, next) }}
-        />
-        <Row
-          title="快捷指令清单"
-          desc="分类在这里管理（面板里只做切换）；内置 9 条可以直接用，改完记得点「保存修改」。"
-          stacked
-        >
-          <div style={{ width: '100%' }}>
-            <QuickPromptsEditor
-              book={book}
-              status={bookStatus}
-              onSave={next => { actions.saveBook(next) }}
-              onReload={() => { actions.reloadBook() }}
-              onReset={() => { actions.resetBook() }}
+            <KeyRow
+              title="发送键"
+              desc="按下后发送当前输入"
+              value={settings.sendKey}
+              presets={SEND_PRESETS}
+              conflict={chord => chord !== '' && chord === settings.newlineKey}
+              onChange={chord => { setKey('send', chord) }}
             />
-          </div>
-        </Row>
-      </FoldCard>
+            <KeyRow
+              title="换行键"
+              desc="按下后在输入框内换行"
+              value={settings.newlineKey}
+              presets={NEWLINE_PRESETS}
+              conflict={chord => chord !== '' && chord === settings.sendKey}
+              onChange={chord => { setKey('newline', chord) }}
+            />
+            {conflictHint !== null && <p className="dsh-ux-hintError">{conflictHint}</p>}
+            <Row title="恢复默认" desc="清空本插件写入的所有设置（快捷指令清单另见下一栏）">
+              <button type="button" className="dsh-ux-btn" onClick={() => { setConflict(null); actions.resetAll() }}>
+                恢复默认
+              </button>
+            </Row>
+            <Note label="键位规则与自定义">
+              <p>
+                支持常用预设，也可以点「自定义…」后直接按下任意组合键录制（Esc 取消，Backspace 清除）。
+              </p>
+              <p>
+                未绑定的 Enter 系按键<strong>不会</strong>触发发送或换行；Ctrl+Enter / ⌘+Enter 未被绑定时
+                保留原「加速提交」行为；中文输入法组合期间不受影响。
+              </p>
+            </Note>
+          </FoldSection>
 
-      <FoldCard
-        name="设置面板"
-        hint="只管这个设置面板的大小与边缘缩放。导航列的滚动由 DSH 官方负责，本插件不介入。"
-        summary={panelSummary}
-        toggle={{
-          checked: sections.panel,
-          onChange: next => { actions.setField(PANEL_ENABLED_FIELD, next) },
-        }}
-        // 只留「边缘缩放」：导航滚动已由 DSH 0.1.7 官方设置页自带，本插件不再提供那个开关。
-        controls={(
-          <MiniToggle
-            label="边缘缩放"
-            checked={settings.panelResize}
-            onChange={next => { actions.setField(PANEL_RESIZE_FIELD, next) }}
-          />
-        )}
-      >
-        <p className="dsh-ux-lead">
-          导航列的滚动由 DSH 官方的设置页自己负责，本插件不再介入。
-          开启「边缘调整大小」后，把鼠标移到设置面板的边或角上（出现高亮或光标变化）拖动即可改变面板大小，
-          尺寸会记住，下次打开保持。（这个开关在标题行上。）
-        </p>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-          <span style={rowDesc}>尺寸预设：</span>
-          <button
-            type="button"
-            style={pill}
-            onClick={() => { actions.clearField(PANEL_WIDTH_FIELD); actions.clearField(PANEL_HEIGHT_FIELD) }}
-          >
-            默认（800）
-          </button>
-          <button
-            type="button"
-            style={settings.panelWidth === 640 && settings.panelHeight === 600 ? pillActive : pill}
-            onClick={() => {
-              actions.setField(PANEL_WIDTH_FIELD, 640)
-              actions.setField(PANEL_HEIGHT_FIELD, 600)
+          <FoldSection
+            name="快捷指令"
+            summary={quickSummary}
+            state={sections.quick ? 'on' : 'off'}
+            hint="这里管清单内容与优化规则；输入框工具行里那个按钮只是入口。"
+            toggle={{
+              checked: sections.quick,
+              onChange: next => { actions.setField(QUICK_ENABLED_FIELD, next) },
             }}
+            {...fold('quick')}
           >
-            紧凑（640×600）
-          </button>
-          <button
-            type="button"
-            style={settings.panelWidth === 1040 && settings.panelHeight === 760 ? pillActive : pill}
-            onClick={() => {
-              actions.setField(PANEL_WIDTH_FIELD, 1040)
-              actions.setField(PANEL_HEIGHT_FIELD, 760)
+            <Row
+              title="优化强度"
+              desc={OPTIMIZER_TIERS.find(item => item.id === settings.optimizerTier)?.hint ?? ''}
+            >
+              <Segmented
+                items={OPTIMIZER_TIERS}
+                value={settings.optimizerTier}
+                onChange={tier => { actions.setField(OPTIMIZER_TIER_FIELD, tier) }}
+                ariaLabel="优化强度"
+              />
+            </Row>
+            <ToggleRow
+              label="携带会话上下文"
+              desc="把当前会话最近的往来（各 4 条、共约 1600 字）一并交给模型消歧义"
+              hint="只发给你自己配置的那条模型路由；它只用于理解，不能当引文依据。"
+              checked={settings.optimizerContext}
+              onChange={next => { actions.setField(OPTIMIZER_CONTEXT_FIELD, next) }}
+            />
+            <ToggleRow
+              label="记录每轮优化台账"
+              desc="往 optimize-log.jsonl 追加一条元数据：档位、字数、条目数、丢弃数、耗时、成败"
+              hint="只记数字与原因，不记一个字原文。看：node scripts/recap.mjs；清空：--clear"
+              checked={settings.optimizerLedger}
+              onChange={next => { actions.setField(OPTIMIZER_LEDGER_FIELD, next) }}
+            />
+            <ToggleRow
+              label="重启后保留结果框"
+              desc="结果存进 optimize-dock.json，下次启动或刷新页面时恢复"
+              hint="这份文件里有内容（与 quick-prompts.json 同性质）；只记元数据的是上面那条逐轮台账。"
+              checked={settings.optimizeKeepDock}
+              onChange={next => { actions.setField(OPTIMIZE_KEEP_DOCK_FIELD, next) }}
+              action={{ label: '清空', onClick: actions.clearDockState }}
+            />
+            <ToggleRow
+              label="允许只读查证项目文件"
+              desc="解释层可以调 read / glob / grep 看一眼项目（限本会话目录、只读、限次）"
+              hint="查到的内容不能当引文：条目的引文仍必须出自你的原话，装配层会逐条校验。"
+              checked={settings.optimizeReadTools}
+              onChange={next => { actions.setField(OPTIMIZE_READ_TOOLS_FIELD, next) }}
+            />
+            <Row title="每档提示词" desc="改了哪一档就只影响哪一档；「恢复默认」= 清空当前档的自定义" block top>
+              <div style={{ width: '100%' }} className="dsh-ux-stack">
+                <OptimizerPromptEditor
+                  tier={settings.optimizerTier}
+                  value={settings[optimizerPromptFieldOf(settings.optimizerTier) as keyof ComposerUxSettings] as string}
+                  onChange={next => { actions.setField(optimizerPromptFieldOf(settings.optimizerTier) as SettingsField, next) }}
+                />
+              </div>
+            </Row>
+            <Row title="快速指令清单" desc="分类、条目与「怎么附加」都在这里改；内置 9 条可以直接用" block top>
+              <div style={{ width: '100%' }}>
+                <QuickPromptsEditor
+                  book={book}
+                  status={bookStatus}
+                  onSave={next => { actions.saveBook(next) }}
+                  onReload={() => { actions.reloadBook() }}
+                  onReset={() => { actions.resetBook() }}
+                />
+              </div>
+            </Row>
+            <Note label="这一栏怎么工作">
+              <p>
+                输入框工具行里那个「快捷指令」按钮点开就是这份清单：点条目把内容插入输入框。
+                每条右侧的三选一决定<strong>发送时怎么附加</strong>：「关」= 只插入不附加；
+                「每次」= 每次发送都附加到消息<strong>末尾</strong>；「仅首次」= 只在<strong>这个会话的第一条消息</strong>
+                上附加（之后不再附加，刷新页面也不会重复）。多条按列表顺序拼接，输入框里不提前显示。
+              </p>
+              <p>
+                「优化提示词」会用另一个 AI 把输入框里的话整理成一条能直接发出去的清晰指令，结果直接写回输入框
+                （Ctrl+Z 可还原），不污染当前对话、也不占你的对话轮次。0.6.0 起它不再"自由改写"：它只能产出
+                <strong>能指回你原话某一句话</strong>的条目，宿主逐条做字面比对，对不上就丢掉那一条并在状态行记账
+                —— 所以"替你发明一条你没说过的需求"在结构上做不到。
+              </p>
+              <p>
+                数据存在 <code>~/.dsh/quick-prompts.json</code>（与会话、项目无关，可单独备份或手工编辑，
+                改完点「重新读取」即可加载）。
+              </p>
+            </Note>
+          </FoldSection>
+        </Group>
+
+        {/* ══ 界面 ══════════════════════════════════════════════════════════ */}
+        <Group title="界面">
+          <FoldSection
+            name="设置面板"
+            summary={panelSummary}
+            state={sections.panel ? 'on' : 'off'}
+            hint="只管这个设置面板的大小与边缘缩放。导航列的滚动由 DSH 官方负责，本插件不介入。"
+            toggle={{
+              checked: sections.panel,
+              onChange: next => { actions.setField(PANEL_ENABLED_FIELD, next) },
             }}
+            {...fold('panel')}
           >
-            宽敞（1040×760）
-          </button>
-        </div>
+            <ToggleRow
+              label="边缘缩放"
+              desc="把鼠标移到设置面板的边或角上拖动即可改变大小，尺寸会记住"
+              checked={settings.panelResize}
+              onChange={next => { actions.setField(PANEL_RESIZE_FIELD, next) }}
+            />
+            <Row title="尺寸预设" desc="挑一个就写进设置；下次打开面板保持这个大小">
+              <button
+                type="button"
+                className="dsh-ux-btn"
+                onClick={() => { actions.clearField(PANEL_WIDTH_FIELD); actions.clearField(PANEL_HEIGHT_FIELD) }}
+              >
+                默认
+              </button>
+              <button
+                type="button"
+                className={settings.panelWidth === 640 && settings.panelHeight === 600 ? 'dsh-ux-btn dsh-ux-btnOn' : 'dsh-ux-btn'}
+                onClick={() => {
+                  actions.setField(PANEL_WIDTH_FIELD, 640)
+                  actions.setField(PANEL_HEIGHT_FIELD, 600)
+                }}
+              >
+                紧凑 640×600
+              </button>
+              <button
+                type="button"
+                className={settings.panelWidth === 1040 && settings.panelHeight === 760 ? 'dsh-ux-btn dsh-ux-btnOn' : 'dsh-ux-btn'}
+                onClick={() => {
+                  actions.setField(PANEL_WIDTH_FIELD, 1040)
+                  actions.setField(PANEL_HEIGHT_FIELD, 760)
+                }}
+              >
+                宽敞 1040×760
+              </button>
+            </Row>
+            <Note label="面板尺寸怎么算">
+              <p>「默认」= 清空这两项，回落到宿主自己的宽度；拖动边缘得到的值会直接写进设置。</p>
+              <p>导航列的滚动由 DSH 官方的设置页自己负责，本插件不再介入。</p>
+            </Note>
+          </FoldSection>
 
-        {/* 左侧「全局面板」组的折叠（0.27.0）：形态三档 + 现在是否收起。
-            状态存在插件自己的小文件里（nav-fold-store.ts），**不是**宿主设置字段 ——
-            原因写在那个文件头：设置服务的 revision 竞态 + legacy/patch 双存储，会让开关"点了没反应"。 */}
-        <GroupLabel hint="折叠的是左侧那一组入口（插件 / 自动化任务 / 上下文洞察 / MCP连接器 / 更多）。会话列表不受影响，DSH 自带的「收起侧边栏」也不受影响。">侧边栏</GroupLabel>
-        <Row title="全局面板" desc="那一组入口怎么摆" first stacked>
-          <Segmented
-            ariaLabel="全局面板折叠形态"
-            items={NAV_FOLD_MODES.map(mode => ({
-              id: mode.id,
-              label: mode.label,
-              hint: mode.id === 'off'
-                ? '保持 DSH 原样'
-                : mode.id === 'bar'
-                  ? '收成一条「全局面板」，点一下展开'
-                  : '只留一行图标，悬停出名字',
-            }))}
-            value={navFold.mode}
-            onChange={mode => { void saveNavFold({ mode }) }}
-          />
-        </Row>
-        <Row
-          title="打开时"
-          desc={navFold.mode === 'off'
-            ? '形态是「不折叠」，这里不起作用'
-            : '总是收起（不记住展开）：点折叠条可临时展开，重开 DSH 又回到收起'}
-          first={false}
-        >
-          <span style={{ fontSize: 12, opacity: 0.75 }}>
-            {navFold.collapsed ? '收起中' : '已临时展开（仅本次）'}
-          </span>
-        </Row>
-        {/* 0.29.0：底部区（用户名 / 账号菜单 / 插件放在这里的用量卡片等）整块收成一行。
-            整块藏/显 —— 里面的东西是宿主和别的插件渲染的，我们一个子节点都不碰。 */}
-        <Row
-          title="底部区"
-          desc="账号行与插件塞在这里的卡片（比如今日消耗金额）；打开时总是收起，点「账号与其他」可临时展开"
-        >
-          <span style={{ fontSize: 12, opacity: 0.75 }}>
-            {navFold.footerCollapsed ? '收起中' : '已临时展开（仅本次）'}
-          </span>
-        </Row>
-      </FoldCard>
+          <FoldSection
+            name="侧边栏"
+            summary={NAV_FOLD_MODES.find(mode => mode.id === navFold.mode)?.label ?? '不折叠'}
+            hint="折叠的是左侧那一组入口（插件 / 自动化任务 / 上下文洞察 / MCP连接器 / 更多）与底部区。会话列表不受影响，DSH 自带的「收起侧边栏」也不受影响。"
+            {...fold('nav')}
+          >
+            <Row title="全局面板" desc="那一组入口怎么摆">
+              <Segmented
+                ariaLabel="全局面板折叠形态"
+                items={NAV_FOLD_MODES.map(mode => ({
+                  id: mode.id,
+                  label: mode.label,
+                  hint: mode.id === 'off'
+                    ? '保持 DSH 原样'
+                    : mode.id === 'bar'
+                      ? '收成一条「全局面板」，点一下展开'
+                      : '只留一行图标，悬停出名字',
+                }))}
+                value={navFold.mode}
+                onChange={mode => { void saveNavFold({ mode }) }}
+              />
+            </Row>
+            <Row
+              title="打开时"
+              desc={navFold.mode === 'off'
+                ? '形态是「不折叠」，这里不起作用'
+                : '总是收起（不记住展开）：点折叠条可临时展开，重开 DSH 又回到收起'}
+            >
+              <Chip state={navFold.collapsed ? 'on' : 'plain'}>
+                {navFold.collapsed ? '收起中' : '临时展开'}
+              </Chip>
+            </Row>
+            <Row title="底部区" desc="账号行与插件塞在这里的卡片（比如今日消耗金额）；打开时总是收起">
+              <Chip state={navFold.footerCollapsed ? 'on' : 'plain'}>
+                {navFold.footerCollapsed ? '收起中' : '临时展开'}
+              </Chip>
+            </Row>
+            <Note label="侧边栏折叠的边界">
+              <p>折叠的只是「全局面板」那一组入口和底部区；**会话列表**、工作区列表、搜索与新建按钮一律不碰。</p>
+              <p>展开是临时的：重开 DSH 会回到收起。两个运行时共享同一份状态文件。</p>
+            </Note>
+          </FoldSection>
 
-      <FoldCard
-        name="默认终端"
-        hint="只在 Windows 上接管。换档会立刻重新下发给正在跑的会话，但会话历史里可能还留着旧工具名。"
-        summary={terminalSummary}
-        toggle={{
-          checked: sections.terminal,
-          onChange: next => { actions.setField(TERMINAL_ENABLED_FIELD, next) },
-        }}
-        // 三档从内容区搬到标题行（它比开关更适合当"这一栏当前是什么状态"的展示）。
-        controls={(
-          <PillChoice
-            compact
-            items={TERMINAL_MODES}
-            value={settings.terminalMode}
-            onChange={mode => { actions.setField(TERMINAL_MODE_FIELD, mode) }}
-            ariaLabel="终端工具"
-          />
-        )}
-      >
-        <p className="dsh-ux-lead">
-          Windows 上 DSH 给模型的终端工具是 PowerShell，而模型对 bash 语法的把握明显更好。这一栏把终端
-          换成 Git Bash：模型看到的工具就叫 bash、PowerShell 那个工具会从它的工具列表里消失，
-          命令里的路径与引号按 bash 规则写。本机不需要装 Git for Windows 到默认目录——探测会先找
-          git，再由同一个安装反推 bash。（档位在标题行上：自动 / Git Bash / PowerShell。）
-        </p>
-        <DefaultTerminalBody settings={settings} setField={actions.setField} hideMode />
-      </FoldCard>
+          <FoldSection
+            name="统计行"
+            summary={`${HIT_DIGITS} 位小数`}
+            state={sections.stats ? 'on' : 'off'}
+            hint="只改输入框下面那一行文字的小数位数（连它的无障碍名字一起改）；每轮用量弹窗保持官方原样。"
+            toggle={{
+              checked: sections.stats,
+              onChange: next => { actions.setField(STATS_ENABLED_FIELD, next) },
+            }}
+            {...fold('stats')}
+          >
+            <Row title="当前口径" desc="缓存读 ÷（未缓存输入 + 缓存读 + 缓存写），与官方一致">
+              <Chip state="on">缓存命中 {HIT_DIGITS} 位小数</Chip>
+            </Row>
+            <Note label="为什么要多给几位小数">
+              <p>
+                输入框下方那行用量统计里的「缓存命中 xx%」。官方平时给整数（「缓存命中 12%」），
+                只在「整数四舍五入会把没满说成满」时才自动多给几位（「99.95%」）。
+              </p>
+              <p>
+                打开后常态给 {HIT_DIGITS} 位小数（「缓存命中 12.346%」），并<strong>沿用官方那条不撒谎的规则</strong>：
+                一旦 {HIT_DIGITS} 位小数会凑成「100.000%」就继续加位，宁可显示「99.9999%」，
+                也不把「差一点」说成「满」。
+              </p>
+              <p>关掉开关，本插件会把官方那一版原样写回去。</p>
+            </Note>
+          </FoldSection>
+        </Group>
 
-      {/*
-        「统计行」（0.7.0）。做法与来由见 src/client/stats-line.ts 与 StatsLineEntry.tsx：
-        社区插件 dsh-cache-precision 提供了这条路子（原仓库只改这里、没管 aria-label，
-        也没做开关）。这一栏**只有一个开关**，就是标题行上那一个 —— 它同时是"要不要三位小数"，
-        与「OpenCode 请求头」那一栏同一处理（不为同一个语义造第二个同义的键）。
-        原仓库的第二半（加宽统计行）经真机核对后撤掉，理由写在 stats-line.ts 文件头。
-      */}
-      <FoldCard
-        name="统计行"
-        hint="只改输入框下面那一行文字的小数位数（连它的无障碍名字一起改）；每轮用量弹窗保持官方原样。"
-        summary={statsSummary}
-        toggle={{
-          checked: sections.stats,
-          onChange: next => { actions.setField(STATS_ENABLED_FIELD, next) },
-        }}
-      >
-        <p className="dsh-ux-lead">
-          输入框下方那行用量统计里的「缓存命中 xx%」。官方平时给整数（「缓存命中 12%」），
-          只在「整数四舍五入会把没满说成满」时才自动多给几位（「99.95%」）。
-          打开后常态给 {HIT_DIGITS} 位小数（「缓存命中 12.346%」），并<strong>沿用官方那条
-          不撒谎的规则</strong>：一旦 {HIT_DIGITS} 位小数会凑成「100.000%」就继续加位，
-          宁可显示「99.9999%」，也不把「差一点」说成「满」。
-        </p>
-        <p style={hintInfo}>
-          口径与官方一致：缓存读 ÷（未缓存输入 + 缓存读 + 缓存写）。只改输入框下面这一行，
-          连它的无障碍名字一起改（读屏听到的也是三位小数）；点开统计行的弹窗、每轮用量弹窗里的
-          百分比保持官方原样。关掉上方的开关，本插件会把官方那一版原样写回去。
-        </p>
-      </FoldCard>
+        {/* ══ 费用 ══════════════════════════════════════════════════════════ */}
+        <Group title="费用">
+          <FoldSection
+            name="金额"
+            summary={costSummary}
+            hint="只影响本插件显示的费用估算，不改账单；留空＝沿用官方价。峰谷按每笔用量发生时刻的档结算。"
+            {...fold('cost')}
+          >
+            <CostCardBody settings={settings} setField={actions.setField} clearField={actions.clearField} />
+          </FoldSection>
+        </Group>
 
-      {/*
-        「金额」（0.9.1）。这一栏**没有总开关**：金额胶囊是常显的一条记录，用户没要开关；
-        要做的事只有一件 —— 让"按模型改峰/谷单价"有个地方填。做法/坑见 client/CostCard.tsx
-        的文件头（留空＝官方价、非法文本不静默清空、写设置合并 + 回声识别）。
-      */}
-      <FoldCard
-        name="金额"
-        hint="只影响本插件显示的费用估算，不改账单；留空＝沿用官方价。峰谷按每笔用量发生时刻的档结算。"
-        summary={costSummary}
-      >
-        <CostCardBody settings={settings} setField={actions.setField} clearField={actions.clearField} />
-      </FoldCard>
+        {/* ══ 系统 ══════════════════════════════════════════════════════════ */}
+        <Group title="系统">
+          <FoldSection
+            name="默认终端"
+            summary={terminalSummary}
+            state={sections.terminal ? 'on' : 'off'}
+            hint="只在 Windows 上接管。换档会立刻重新下发给正在跑的会话，但会话历史里可能还留着旧工具名。"
+            toggle={{
+              checked: sections.terminal,
+              onChange: next => { actions.setField(TERMINAL_ENABLED_FIELD, next) },
+            }}
+            controls={(
+              <Segmented
+                small
+                items={TERMINAL_MODES}
+                value={settings.terminalMode}
+                onChange={mode => { actions.setField(TERMINAL_MODE_FIELD, mode) }}
+                ariaLabel="终端工具"
+              />
+            )}
+            {...fold('terminal')}
+          >
+            <DefaultTerminalBody settings={settings} setField={actions.setField} />
+          </FoldSection>
+
+          <FoldSection
+            name="自启动"
+            summary={autostart.state?.supported === false
+              ? '仅 Windows'
+              : autostartEnabled ? '已开启' : '已关闭'}
+            state={autostartEnabled ? 'on' : 'off'}
+            hint="以注册表为准：这里显示的是宿主当前读到的状态，不是上次点了什么。两个运行时各写各的启动项，互不覆盖。"
+            toggle={{
+              checked: autostartEnabled,
+              disabled: autostart.state?.supported === false,
+              onChange: next => { autostart.set(next) },
+            }}
+            {...fold('autostart')}
+          >
+            <AutostartCard view={autostart} />
+          </FoldSection>
+
+          <FoldSection
+            name="自检"
+            summary="把插件各处状态摊成一张表"
+            hint="只读取、不改任何设置；表里的每一行都能在源码里找到对应位置。"
+            {...fold('doctor')}
+          >
+            <DoctorCard />
+          </FoldSection>
+        </Group>
       </>)}
     </div>
   )

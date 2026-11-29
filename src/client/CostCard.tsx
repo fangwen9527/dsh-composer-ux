@@ -48,7 +48,7 @@ import {
 import { QUOTA_WINDOW_LABEL } from '../subscription-plans.ts'
 import { PROVIDER_PRICES_SNAPSHOT_AT } from '../provider-prices.ts'
 import { useBalance, usePriceSync } from './money-admin.ts'
-import { hintError, hintInfo, pill, row, rowDesc, rowText, rowTitle, textInput } from './styles.ts'
+import { Chip, Note, Row, Switch } from './ui-kit.tsx'
 
 /** 三项单价的中文名（输入框上方的小标签）。 */
 const FIELD_LABELS: Record<PriceField, string> = {
@@ -202,7 +202,7 @@ function QuotaBars(props: { readonly plan: PlanQuotaView }): React.ReactElement 
                 width: `${String(percent)}%`,
                 height: '100%',
                 borderRadius: 3,
-                background: hot ? 'var(--dsw-alias-label-error, #d33)' : 'var(--dsw-alias-brand-primary)',
+                background: hot ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-brand-primary)',
               }} />
             </span>
             <span style={{
@@ -211,7 +211,7 @@ function QuotaBars(props: { readonly plan: PlanQuotaView }): React.ReactElement 
               textAlign: 'right',
               fontSize: 12,
               fontVariantNumeric: 'tabular-nums',
-              color: hot ? 'var(--dsw-alias-label-error, #d33)' : 'var(--dsw-alias-label-secondary)',
+              color: hot ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)',
             }}>{`${percent.toFixed(0)}%${resetText(window.resetsAt)}`}</span>
           </div>
         )
@@ -240,6 +240,8 @@ export function CostCardBody(props: {
   /** 节假日文本框（一行一个北京日期）——**只放用户手填的那份**，自动获取的不进这里。 */
   const [holidayText, setHolidayText] = React.useState(() => (settings.peakHolidays ?? []).join('\n'))
   const [holidayNote, setHolidayNote] = React.useState('')
+  /** 手填节假日的编辑区是否展开（默认收起：这一栏平时只需要看生效几天）。 */
+  const [editingHolidays, setEditingHolidays] = React.useState(false)
   /** 最近一次写进设置的那份表（用来识别回声）。 */
   const lastWritten = React.useRef<PriceOverrideTable | undefined>(settings.priceOverrides)
   /** `commitCell` 可能在同一帧里被连调（换格 + 失焦），所以改表一律基于这个 ref。 */
@@ -410,41 +412,34 @@ export function CostCardBody(props: {
   const quota = usePlanQuota()
 
   return (
-    <div>
+    <>
       {/*
         订阅额度（0.26.0）放最前面：用户 2026-10-27 的口径是"默认看实付"（OpenCode Go 这类
-        套餐单次调用不扣钱、只扣额度），所以这张卡的第一块应该回答"我的额度还剩多少"。
+        套餐单次调用不扣钱、只扣额度），所以这一栏的第一块应该回答"我的额度还剩多少"。
         下面的"单价"是另一套口径（按刊例价折算值多少钱），两者用途不同、不冲突。
       */}
       {quota.plans.length > 0 || quota.error !== ''
         ? (
-          <div style={{
-            marginBottom: 12,
-            padding: '10px 12px',
-            border: '0.5px solid var(--dsw-alias-border-l2)',
-            borderRadius: 8,
-          }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-              <strong style={{ fontSize: 12.5 }}>订阅额度</strong>
-              <span style={{ fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' }}>
-                {quota.error !== '' ? quota.error : '每 60 秒刷新'}
-              </span>
-            </div>
+          <div className="dsh-ux-stack" style={{ padding: '10px 0 4px' }}>
             {quota.plans.map(plan => {
               const status = plan.status ?? 'pending'
               const fee = typeof plan.monthlyFeeUsd === 'number' && plan.monthlyFeeUsd > 0
                 ? ` · $${String(plan.monthlyFeeUsd)}/月`
                 : ''
               return (
-                <div key={plan.provider ?? plan.displayName ?? 'plan'} style={{ marginTop: 8 }}>
-                  <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>
-                    {plan.displayName ?? plan.provider ?? '订阅套餐'}{fee}
-                    {status === 'pending' ? ' · 正在取额度…' : ''}
+                <div key={plan.provider ?? plan.displayName ?? 'plan'} className="dsh-ux-stack">
+                  <div className="dsh-ux-inline" style={{ justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 12.5 }}>
+                      {plan.displayName ?? plan.provider ?? '订阅套餐'}{fee}
+                    </span>
+                    <Chip state={status === 'ok' ? 'on' : status === 'pending' ? 'plain' : 'warn'}>
+                      {status === 'ok' ? '额度正常' : status === 'pending' ? '读取中' : '取不到'}
+                    </Chip>
                   </div>
                   {status === 'ok' ? <QuotaBars plan={plan} /> : null}
                   {status !== 'ok' && status !== 'pending'
                     ? (
-                      <p style={{ ...hintInfo, marginTop: 6 }}>
+                      <p className="dsh-ux-mini">
                         {status === 'not-configured'
                           ? `没找到这把 key：在凭据里配上 ${(plan.keyRefs ?? []).join(' 或 ')}（与模型路由里 apiKeyEnv 的写法一致）就能看到额度。`
                           : `额度窗口取不到：${plan.reason === undefined || plan.reason === '' ? status : plan.reason}`}
@@ -454,363 +449,351 @@ export function CostCardBody(props: {
                 </div>
               )
             })}
-            <p style={{ ...hintInfo, marginTop: 8 }}>
-              订阅通道（OpenCode Go 这类「月费 + 额度」）<strong>单次调用不扣钱、扣额度</strong>：金额胶囊上显示的
-              那个 $ 就是本会话吃掉的额度（含子代理）；下面「单价」那张表是另一套口径
-              —— 这些 token 按官方刊例价折算值多少钱，两者不冲突、也不要相加。
-            </p>
+            {quota.error !== '' && <p className="dsh-ux-mini">{quota.error}</p>}
+            <Note label="订阅额度与「单价」是两套口径">
+              <p>
+                订阅通道（OpenCode Go 这类「月费 + 额度」）<strong>单次调用不扣钱、扣额度</strong>：
+                金额胶囊上显示的那个 $ 就是本会话吃掉的额度（含子代理）。
+              </p>
+              <p>
+                下面「单价」那张表是另一套口径 —— 这些 token 按官方刊例价折算值多少钱。
+                两者不冲突，<strong>也不要相加</strong>。
+              </p>
+            </Note>
           </div>
         )
         : null}
-      <p style={hintInfo}>
-        这里改的<strong>只是本插件显示的费用估算</strong>：不动 DSH 的计费，也不改模型请求。
-        <strong>留空＝沿用官方价</strong>（输入框里的灰字就是官方价），填了才算覆盖。
-        单位是<strong>元 / 1M tokens</strong>；DeepSeek 高峰价是空闲价的 2 倍。
-      </p>
 
-      {/* ── 计价说明（0.11.0）──────────────────────────────────────────────
-          这几句原本是金额胶囊明细浮层里的最后三行。用户 2026-09-29 拍板"浮层只留数字
-          （峰谷状态 + 两行单价），说明挪到设置页"—— 于是这里多一段，浮层那边少三行。
-          动态信息（本会话跨了哪些价档、这份价是不是你填的）留在浮层，静态说明只此一份。 */}
-      <div style={{ ...row, alignItems: 'flex-start', marginTop: 6 }}>
-        <div style={rowText}>
-          <div style={rowTitle}>计价说明</div>
-          <div style={rowDesc}>
-            <strong>刊例价快照：</strong>{PRICE_VERIFIED_AT}
-            （官方价格页的核对日期；你填了覆盖价就以你填的为准）。
-            <br />
-            <strong>价格档：</strong>按每笔用量<strong>发生时刻</strong>生效的档结算 —— 官方
-            2026-09-10 调过一次 Flash 的价，所以 8 月跑的会话永远按 8 月的价算，不会因为你今天
-            同步了新价而变。跨了档的会话在金额胶囊里会多一行"按各自发生时刻"的说明。
-            <br />
-            <strong>峰谷：</strong>北京时间工作日 09:00–12:00、14:00–18:00 为高峰（
-            <strong>不含法定节假日</strong>）；周末与法定节假日<strong>全天谷价</strong>。
-            <br />
-            <strong>非 DeepSeek：</strong>按同步来的第三方价目算，未含中转加价，
-            <strong>实际扣费以各家账单为准</strong>；价目里没有的模型会显示「未定价」（按 0 计），
-            点下面「同步第三方价目」或直接给那一行填价即可。
-          </div>
-        </div>
-      </div>
-
-      {rows.map(key => {
-        const builtin = BUILTIN_PRICING_MODELS.includes(key)
-        const { provider, model } = splitRowKey(key)
-        const twoTier = isDeepSeekRoute(provider, model)
-        return (
-          <div key={key} style={{ ...row, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            <div style={rowText}>
-              <div style={rowTitle}>{key}{builtin ? aliasNote(model) : ''}</div>
-              <div style={rowDesc}>
-                {twoTier
-                  ? (builtin ? 'DeepSeek 刊例价（峰谷两档）' : 'DeepSeek 系模型（峰谷两档）')
-                  : '平坦价（第三方模型没有峰谷两档；不填就按同步来的价目算，认不出会写"未定价"）'}
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-              {(twoTier ? [true, false] : [false]).map(peak => {
-                const official = officialTripleOf(model, peak, syncedEras === undefined ? {} : { eras: syncedEras })
-                return (
-                  <div key={peak ? 'peak' : 'offPeak'} style={{ display: 'grid', gap: 2 }}>
-                    <span style={{ color: 'var(--dsw-alias-label-tertiary)' }}>
-                      {twoTier ? (peak ? '高峰' : '空闲') : '平坦价'}（元 / 1M）
+      {/* ── 单价表 ─────────────────────────────────────────────────────── */}
+      <Row
+        title="单价"
+        desc="元 / 1M tokens。留空＝官方价（灰字就是它）；填了才算覆盖。"
+        block
+        top
+      >
+        <div className="dsh-ux-priceTable">
+          {rows.map((key, index) => {
+            const builtin = BUILTIN_PRICING_MODELS.includes(key)
+            const { provider, model } = splitRowKey(key)
+            const twoTier = isDeepSeekRoute(provider, model)
+            const tiers = twoTier ? [true, false] : [false]
+            return (
+              <div key={key} className="dsh-ux-priceModel">
+                <div className="dsh-ux-priceModelHead">
+                  <span className="dsh-ux-priceModelName" title={key + (builtin ? aliasNote(model) : '')}>
+                    {key}
+                  </span>
+                  <button
+                    type="button"
+                    className="dsh-ux-btnQuiet"
+                    style={{ height: 24, fontSize: 11 }}
+                    title={builtin ? '把这一行改回官方刊例价' : '删掉这一行'}
+                    onClick={() => { removeModel(key) }}
+                  >{builtin ? '恢复官方价' : '删除'}</button>
+                </div>
+                <div className="dsh-ux-priceGrid">
+                  {/* 表头只在第一行画一次：所有模型共用同一套列宽，不会错位。 */}
+                  <span className="dsh-ux-priceHead">{index === 0 ? '' : ''}</span>
+                  {PRICE_FIELDS.map(field => (
+                    <span key={field} className="dsh-ux-priceHead">
+                      {index === 0 ? FIELD_LABELS[field] : ''}
                     </span>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      {PRICE_FIELDS.map(field => (
-                        <label key={field} style={{ display: 'grid', gap: 2 }}>
-                          <span style={{ color: 'var(--dsw-alias-label-tertiary)', fontSize: 11 }}>
-                            {FIELD_LABELS[field]}
-                          </span>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            aria-label={`${key} ${twoTier ? (peak ? '高峰' : '空闲') : '平坦'} ${FIELD_LABELS[field]}单价`}
-                            placeholder={twoTier ? String(official[field]) : ''}
-                            value={valueOf(key, peak, field)}
-                            onChange={event => {
-                              const text = event.target.value
-                              setDrafts(current => ({ ...current, [cellKey(key, peak, field)]: text }))
-                              setInvalid(current => {
-                                const next = { ...current }
-                                delete next[cellKey(key, peak, field)]
-                                return next
-                              })
-                            }}
-                            onBlur={event => { commitCell(key, peak, field, event.target.value) }}
-                            onKeyDown={event => { if (event.key === 'Enter') commitCell(key, peak, field, event.currentTarget.value) }}
-                            style={{
-                              ...textInput,
-                              width: 92,
-                              flex: 'none',
-                              ...(invalid[cellKey(key, peak, field)] === true
-                                ? { borderColor: 'var(--dsw-alias-state-error-primary)' }
-                                : {}),
-                            }}
-                          />
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-            <button
-              type="button"
-              style={pill}
-              title={builtin ? '把这一行改回官方刊例价' : '删掉这一行'}
-              onClick={() => { removeModel(key) }}
-            >{builtin ? '恢复官方价' : '删除'}</button>
-          </div>
-        )
-      })}
-
-      <div style={{ ...row, alignItems: 'center', flexWrap: 'wrap' }}>
-        <div style={rowText}>
-          <div style={rowTitle}>再加一个模型</div>
-          <div style={rowDesc}>
-            中转 / 自建路由的模型名都行（例如 my-relay-v1）；同名模型在不同渠道价不同时，
-            写成 <code>provider:model</code>（例如 opencode:gpt-5.6-luna）。
-          </div>
+                  ))}
+                  {tiers.map(peak => {
+                    const official = officialTripleOf(model, peak, syncedEras === undefined ? {} : { eras: syncedEras })
+                    return (
+                      <React.Fragment key={peak ? 'peak' : 'offPeak'}>
+                        <span className="dsh-ux-priceTier">
+                          {twoTier ? (peak ? '高峰' : '空闲') : '平坦'}
+                        </span>
+                        {PRICE_FIELDS.map(field => {
+                          const cell = cellKey(key, peak, field)
+                          return (
+                            <input
+                              key={field}
+                              type="text"
+                              inputMode="decimal"
+                              aria-label={`${key} ${twoTier ? (peak ? '高峰' : '空闲') : '平坦'} ${FIELD_LABELS[field]}单价`}
+                              placeholder={twoTier ? String(official[field]) : ''}
+                              value={valueOf(key, peak, field)}
+                              onChange={event => {
+                                const text = event.target.value
+                                setDrafts(current => ({ ...current, [cell]: text }))
+                                setInvalid(current => {
+                                  const next = { ...current }
+                                  delete next[cell]
+                                  return next
+                                })
+                              }}
+                              onBlur={event => { commitCell(key, peak, field, event.target.value) }}
+                              onKeyDown={event => { if (event.key === 'Enter') commitCell(key, peak, field, event.currentTarget.value) }}
+                              className={invalid[cell] === true
+                                ? 'dsh-ux-field dsh-ux-fieldNum dsh-ux-fieldInvalid'
+                                : 'dsh-ux-field dsh-ux-fieldNum'}
+                            />
+                          )
+                        })}
+                      </React.Fragment>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
         </div>
+      </Row>
+
+      <Row title="再加一个模型" desc="中转 / 自建路由的模型名都行；同名不同价写成 provider:model" block>
         <input
           type="text"
-          style={{ ...textInput, width: 220, flex: 'none' }}
+          className="dsh-ux-field"
           placeholder="模型名（与 DSH 里显示的完全一致）"
           value={name}
           aria-label="要新增的模型名"
+          style={{ flex: '0 0 240px', width: 240 }}
           onChange={event => { setName(event.target.value); setAddNote('') }}
           onKeyDown={event => { if (event.key === 'Enter') addModel() }}
         />
-        <button type="button" style={pill} onClick={addModel}>添加</button>
-      </div>
-      {addNote !== '' && <p style={hintError}>{addNote}</p>}
+        <button type="button" className="dsh-ux-btn" onClick={addModel}>添加</button>
+      </Row>
+      {addNote !== '' && <p className="dsh-ux-hintError">{addNote}</p>}
 
-      {/* ── 节假日（0.10.0，0.11.0 起自动获取）──────────────────────────── */}
-      <div style={{ ...row, alignItems: 'flex-start', flexWrap: 'wrap', marginTop: 6 }}>
-        <div style={rowText}>
-          <div style={rowTitle}>法定节假日（北京日期，一行一个）</div>
-          <div style={rowDesc}>
-            命中的一天<strong>全天按谷价</strong>。官方规则把中国法定节假日排除在高峰之外，
-            不算的话国庆那种日子会把工作日的高峰两段按峰价算——<strong>整整 2 倍</strong>。
-            <br />
-            <strong>留空 = 用自动获取的那份</strong>（{HOLIDAY_SOURCE_LABEL}，每次取"今年 +
-            明年"，国务院年底一公布次年安排就会被取回）；没取到过就用<strong>内置</strong>那份
-            （2026 中秋 09-25～27、国庆 10-01～07）。这里填了则<strong>整份覆盖</strong>
-            自动获取与内置那两份。
-            <br />
-            注：<strong>调休补班的周末仍按谷价</strong>（官方说的是"周六、周日全天谷价"，
-            2026-10-10 那个周六也算谷价），所以自动获取只收"放假"的那几天。
-          </div>
-        </div>
-        <textarea
-          style={{ ...textInput, width: 260, height: 96, flex: 'none', fontFamily: 'monospace' }}
-          aria-label="法定节假日日期表"
-          placeholder="留空 = 用自动获取的那份（没取到就用内置）"
-          value={holidayText}
-          onChange={event => setHolidayText(event.target.value)}
-          spellCheck={false}
-        />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <button type="button" style={pill} onClick={saveHolidays}>保存</button>
+      {/* ── 法定节假日 ─────────────────────────────────────────────────── */}
+      <Row
+        title="法定节假日"
+        desc="命中的一天全天按谷价（不算的话国庆那种日子会按高峰两段算，整整 2 倍）"
+        block
+      >
+        <div className="dsh-ux-inline">
+          <Chip state={holidayInfo.source === 'manual' ? 'warn' : 'plain'}>
+            生效 {holidayInfo.days.length} 天 · {holidayInfo.source === 'manual' ? '你填的' : holidayInfo.source === 'auto' ? '自动获取' : '内置表'}
+          </Chip>
           <button
             type="button"
-            style={pill}
-            onClick={() => { clearField(PEAK_HOLIDAYS_FIELD); setHolidayNote('已清空 = 用自动获取的那份节假日表') }}
-          >恢复默认</button>
+            className={editingHolidays ? 'dsh-ux-btn dsh-ux-btnOn' : 'dsh-ux-btn'}
+            onClick={() => { setEditingHolidays(current => !current) }}
+          >
+            {editingHolidays ? '收起' : '手填'}
+          </button>
         </div>
-      </div>
-      {holidayNote !== '' && <p style={hintInfo}>{holidayNote}</p>}
-      <p style={hintInfo}>
-        当前生效：<strong>{holidayInfo.days.length} 个日期</strong> —— 来源：
-        {holidayInfo.source === 'manual'
-          ? <>你上面填的那份（自定义；自动获取那份有 {holidayInfo.autoCount} 个日期，现在不参与）</>
-          : holidayInfo.source === 'auto'
-            ? <>自动获取（{stampText(synced?.holidaysAt)}，共 {holidayInfo.autoCount} 个日期；
-              与内置表取并集后是 {holidayInfo.days.length} 个）</>
-            : <>内置（国务院办公厅 2026 年安排）</>}
-        {holidayInfo.source !== 'manual' && settings.priceAutoSync !== true
-          ? '；打开下面「同步价目」里的自动同步后，插件会自己取次年安排'
-          : ''}
-      </p>
-      <details style={{ ...rowDesc, cursor: 'pointer' }}>
-        <summary>看当前生效的日期</summary>
-        <span style={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>{holidayInfo.days.join('、')}</span>
-      </details>
-
-      {/* ── 峰谷提醒（0.10.0）──────────────────────────────────────────── */}
-      <div style={{ ...row, alignItems: 'flex-start', flexWrap: 'wrap', marginTop: 6 }}>
-        <div style={rowText}>
-          <div style={rowTitle}>峰谷提醒</div>
-          <div style={rowDesc}>
-            明细页会常显"现在哪一档、还有多久切换"。勾上系统通知后，切换前会额外弹一条
-            浏览器通知（需要授权）——不急的活可以等到谷价再跑。
+        {editingHolidays && (
+          <div className="dsh-ux-stack" style={{ width: '100%' }}>
+            <textarea
+              className="dsh-ux-field dsh-ux-fieldArea"
+              style={{ width: '100%', height: 108, fontFamily: 'var(--dsw-font-markdown-code-font-family, monospace)' }}
+              aria-label="法定节假日日期表"
+              placeholder="留空 = 用自动获取的那份（没取到就用内置）"
+              value={holidayText}
+              onChange={event => setHolidayText(event.target.value)}
+              spellCheck={false}
+            />
+            <div className="dsh-ux-inline">
+              <button type="button" className="dsh-ux-btn" onClick={saveHolidays}>保存</button>
+              <button
+                type="button"
+                className="dsh-ux-btn"
+                onClick={() => { clearField(PEAK_HOLIDAYS_FIELD); setHolidayNote('已清空 = 用自动获取的那份节假日表') }}
+              >恢复默认</button>
+              <span className="dsh-ux-mini">一行一个 YYYY-MM-DD</span>
+            </div>
           </div>
-        </div>
-        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input
-              type="checkbox"
-              checked={alert.enabled}
-              aria-label="启用峰谷提醒"
-              onChange={event => setField(PEAK_ALERT_FIELD, { ...alert, enabled: event.target.checked })}
-            />
-            <span>启用</span>
-          </label>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <span>提前</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              style={{ ...textInput, width: 56, flex: 'none' }}
-              aria-label="提前多少分钟提醒"
-              value={String(alert.aheadMinutes)}
-              onChange={event => {
-                const value = Number(event.target.value.trim())
-                if (!Number.isFinite(value)) return
-                setField(PEAK_ALERT_FIELD, { ...alert, aheadMinutes: Math.min(60, Math.max(1, Math.round(value))) })
-              }}
-            />
-            <span>分钟</span>
-          </label>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input
-              type="checkbox"
-              checked={alert.onPeak}
-              aria-label="进入高峰前提醒"
-              onChange={event => setField(PEAK_ALERT_FIELD, { ...alert, onPeak: event.target.checked })}
-            />
-            <span>进峰前</span>
-          </label>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input
-              type="checkbox"
-              checked={alert.onOffPeak}
-              aria-label="离开高峰前提醒"
-              onChange={event => setField(PEAK_ALERT_FIELD, { ...alert, onOffPeak: event.target.checked })}
-            />
-            <span>离峰前</span>
-          </label>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input
-              type="checkbox"
-              checked={alert.webNotify}
-              aria-label="额外发浏览器通知"
-              onChange={event => {
-                const wanted = event.target.checked
-                if (wanted && typeof Notification !== 'undefined' && Notification.permission === 'default') {
-                  void Notification.requestPermission()
-                }
-                setField(PEAK_ALERT_FIELD, { ...alert, webNotify: wanted })
-              }}
-            />
-            <span>系统通知</span>
-          </label>
-        </div>
-      </div>
-
-      {/* ── 余额（0.10.0）──────────────────────────────────────────────── */}
-      <div style={{ ...row, alignItems: 'flex-start', flexWrap: 'wrap', marginTop: 6 }}>
-        <div style={rowText}>
-          <div style={rowTitle}>账号余额</div>
-          <div role="note" style={rowDesc}>
-            查 DeepSeek 官方余额接口（<code>GET /user/balance</code>）。
-            <strong>API Key 只在宿主半读取</strong>，浏览器拿不到；宿主只放行
-            <code>api.deepseek.com</code>，你的 baseURL 被指向第三方时不会把 Key 发出去。
-          </div>
-        </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input
-              type="checkbox"
-              checked={settings.balanceEnabled}
-              aria-label="启用余额查询"
-              onChange={event => setField(BALANCE_ENABLED_FIELD, event.target.checked)}
-            />
-            <span>启用</span>
-          </label>
-          <button type="button" style={pill} onClick={balance.refresh} disabled={!settings.balanceEnabled}>刷新</button>
-          <span style={{ color: 'var(--dsw-alias-label-secondary)' }}>
-            {balance.status === 'off'
-              ? '已关闭（不会发出任何请求）'
-              : balance.status === 'loading'
-                ? '查询中…'
-                : balance.status === 'error'
-                  ? `查询失败：${balance.message ?? ''}`
-                  : balance.status === 'ok'
-                    ? (balance.entries ?? []).length === 0
-                      ? '接口没有返回余额条目'
-                      : (balance.entries ?? []).map(entry =>
-                          `${entry.currency ?? '?'} ${entry.total ?? 0}（赠送 ${entry.granted ?? 0} + 充值 ${entry.toppedUp ?? 0}）`).join(' · ')
-                    : '还没查过'}
+        )}
+        {holidayNote !== '' && <p className="dsh-ux-mini">{holidayNote}</p>}
+        <p className="dsh-ux-mini">
+          {holidayInfo.source === 'manual'
+            ? `来源：你上面填的那份（自定义；自动获取那份有 ${holidayInfo.autoCount} 个日期，现在不参与）`
+            : holidayInfo.source === 'auto'
+              ? `来源：自动获取（${stampText(synced?.holidaysAt)}，共 ${holidayInfo.autoCount} 个日期；与内置表取并集后 ${holidayInfo.days.length} 个）`
+              : '来源：内置（国务院办公厅 2026 年安排）'}
+          {holidayInfo.source !== 'manual' && settings.priceAutoSync !== true
+            ? '；打开下面「自动同步」后，插件会自己取次年安排'
+            : ''}
+        </p>
+        <details className="dsh-ux-note" style={{ width: '100%' }}>
+          <summary>看当前生效的日期</summary>
+          <span className="dsh-ux-noteBody" style={{ display: 'block' }}>
+            {holidayInfo.days.join('、')}
           </span>
-        </div>
-      </div>
+        </details>
+      </Row>
 
-      {/* ── 同步（0.10.0 价目 / 0.11.0 节假日）──────────────────────────── */}
-      <div style={{ ...row, alignItems: 'flex-start', flexWrap: 'wrap', marginTop: 6 }}>
-        <div style={rowText}>
-          <div style={rowTitle}>同步</div>
-          <div style={rowDesc}>
-            「官方价」抓官方价格页两页（约 24 KB）：<strong>有变化才新增一个价格档</strong>，
-            历史用量仍按发生时刻的旧档结算。「第三方价目」抓 models.dev（约 5 MB，
-            压缩后约 450 KB 落盘），给非 DeepSeek 模型用。「法定节假日」抓
-            {HOLIDAY_SOURCE_LABEL}（每年一个几 KB 的 JSON，只收"放假"那几天）。
-            <strong>三个都是抓失败不会覆盖本地数据。</strong>
-            <br />
-            没点过「同步第三方价目」时，非 DeepSeek 模型会用<strong>内置快照价</strong>
-            （models.dev 快照 {PROVIDER_PRICES_SNAPSHOT_AT}，11 个 provider / 346 个模型，
-            可能已过时；点一次同步就会被最新数据盖住）。
-          </div>
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <button type="button" style={pill} disabled={sync.busy !== null} onClick={() => sync.sync('official')}>
+      {/* ── 峰谷提醒 ───────────────────────────────────────────────────── */}
+      <Row title="峰谷提醒" desc="切换前提醒；不急的活可以等到谷价再跑" block>
+        <label className="dsh-ux-mini" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          提前
+          <input
+            type="text"
+            inputMode="numeric"
+            className="dsh-ux-field dsh-ux-fieldNum"
+            style={{ width: 48 }}
+            aria-label="提前多少分钟提醒"
+            value={String(alert.aheadMinutes)}
+            onChange={event => {
+              const value = Number(event.target.value.trim())
+              if (!Number.isFinite(value)) return
+              setField(PEAK_ALERT_FIELD, { ...alert, aheadMinutes: Math.min(60, Math.max(1, Math.round(value))) })
+            }}
+          />
+          分钟
+        </label>
+        <button
+          type="button"
+          aria-pressed={alert.onPeak}
+          className={alert.onPeak ? 'dsh-ux-btn dsh-ux-btnOn' : 'dsh-ux-btn'}
+          onClick={() => setField(PEAK_ALERT_FIELD, { ...alert, onPeak: !alert.onPeak })}
+        >进峰前</button>
+        <button
+          type="button"
+          aria-pressed={alert.onOffPeak}
+          className={alert.onOffPeak ? 'dsh-ux-btn dsh-ux-btnOn' : 'dsh-ux-btn'}
+          onClick={() => setField(PEAK_ALERT_FIELD, { ...alert, onOffPeak: !alert.onOffPeak })}
+        >离峰前</button>
+        <button
+          type="button"
+          aria-pressed={alert.webNotify}
+          className={alert.webNotify ? 'dsh-ux-btn dsh-ux-btnOn' : 'dsh-ux-btn'}
+          onClick={() => {
+            if (!alert.webNotify && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+              void Notification.requestPermission()
+            }
+            setField(PEAK_ALERT_FIELD, { ...alert, webNotify: !alert.webNotify })
+          }}
+        >系统通知</button>
+        <Switch
+          label="启用峰谷提醒"
+          checked={alert.enabled}
+          onChange={next => setField(PEAK_ALERT_FIELD, { ...alert, enabled: next })}
+        />
+      </Row>
+
+      {/* ── 账号余额 ───────────────────────────────────────────────────── */}
+      <Row
+        title="账号余额"
+        desc="查 DeepSeek 官方 /user/balance；API Key 只在宿主半读取，浏览器拿不到"
+        hint="宿主只放行 api.deepseek.com：你的 baseURL 被指向第三方时不会把 Key 发出去。"
+        block
+      >
+        <Chip state={balance.status === 'ok' ? 'on' : balance.status === 'error' ? 'warn' : 'plain'}>
+          {balance.status === 'off'
+            ? '已关闭'
+            : balance.status === 'loading'
+              ? '查询中…'
+              : balance.status === 'error'
+                ? '查询失败'
+                : balance.status === 'ok'
+                  ? ((balance.entries ?? []).length === 0
+                    ? '接口没有返回余额条目'
+                    : (balance.entries ?? []).map(entry =>
+                      `${entry.currency ?? '?'} ${entry.total ?? 0}`).join(' · '))
+                  : '还没查过'}
+        </Chip>
+        <button
+          type="button"
+          className="dsh-ux-btn"
+          onClick={balance.refresh}
+          disabled={!settings.balanceEnabled || balance.status === 'loading'}
+        >刷新</button>
+        <Switch
+          label="启用余额查询"
+          checked={settings.balanceEnabled}
+          onChange={next => setField(BALANCE_ENABLED_FIELD, next)}
+        />
+      </Row>
+      {balance.status === 'error' && (
+        <p className="dsh-ux-hintError">余额查询失败：{balance.message ?? '（没有原因）'}</p>
+      )}
+
+      {/* ── 价目同步 ───────────────────────────────────────────────────── */}
+      <Row
+        title="价目同步"
+        desc="官方价 / 第三方价目 / 法定节假日，三个各抓各的，抓失败不会覆盖本地数据"
+        block
+      >
+        <div className="dsh-ux-inline">
+          <button type="button" className="dsh-ux-btn" disabled={sync.busy !== null} onClick={() => sync.sync('official')}>
             {sync.busy === 'official' ? '同步中…' : '同步官方价'}
           </button>
-          <button type="button" style={pill} disabled={sync.busy !== null} onClick={() => sync.sync('modelsDev')}>
+          <button type="button" className="dsh-ux-btn" disabled={sync.busy !== null} onClick={() => sync.sync('modelsDev')}>
             {sync.busy === 'modelsDev' ? '同步中…' : '同步第三方价目'}
           </button>
-          <button type="button" style={pill} disabled={sync.busy !== null} onClick={() => sync.sync('holidays')}>
+          <button type="button" className="dsh-ux-btn" disabled={sync.busy !== null} onClick={() => sync.sync('holidays')}>
             {sync.busy === 'holidays' ? '获取中…' : '获取法定节假日'}
           </button>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input
-              type="checkbox"
-              checked={settings.priceAutoSync}
-              aria-label="自动同步官方价与节假日"
-              onChange={event => setField(PRICE_AUTO_SYNC_FIELD, event.target.checked)}
-            />
-            <span title="打开后宿主半每天最多自动抓一次官方价格页，并每 30 天复核一次法定节假日；抓失败只写日志，不会改本地数据">
-              自动同步（价格每天一次、节假日每 30 天复核）
-            </span>
-          </label>
         </div>
-        <div style={{ ...rowDesc, flexBasis: '100%' }}>
-          官方价上次同步：{stampText(synced?.fetchedAt)}；
-          第三方价目上次同步：{stampText(synced?.modelsDevAt)}
+        <div className="dsh-ux-mini">
+          官方价：{stampText(synced?.fetchedAt)} · 第三方：
+          {stampText(synced?.modelsDevAt)}
           {typeof synced?.modelsDevCount === 'number' ? `（${synced.modelsDevCount} 个模型）` : ''}
-          ；法定节假日上次获取：{stampText(synced?.holidaysAt)}
+          {' '}· 节假日：{stampText(synced?.holidaysAt)}
           {Array.isArray(synced?.holidayYears) && synced.holidayYears.length > 0
             ? `（已有 ${synced.holidayYears.join('、')} 年）`
             : ''}
-          {typeof synced?.eras?.length === 'number' && synced.eras.length > 0 ? `；已累积 ${synced.eras.length} 个同步来的价格档` : ''}
+          {typeof synced?.eras?.length === 'number' && synced.eras.length > 0
+            ? ` · 已累积 ${synced.eras.length} 个价格档`
+            : ''}
         </div>
-      </div>
-      {sync.note !== '' && (
-        <p style={sync.ok ? hintInfo : hintError}>{sync.note}</p>
-      )}
+        {sync.note !== '' && (
+          <p className={sync.ok ? 'dsh-ux-mini' : 'dsh-ux-hintError'}>{sync.note}</p>
+        )}
+      </Row>
+
+      <Row title="自动同步" desc="价格每天一次、节假日每 30 天复核；失败只写日志，不改本地数据">
+        <Switch
+          label="自动同步官方价与节假日"
+          checked={settings.priceAutoSync}
+          onChange={next => setField(PRICE_AUTO_SYNC_FIELD, next)}
+        />
+      </Row>
 
       {anyOverride
         ? (
-            <p style={hintInfo}>
-              当前有覆盖价生效。想全部回到官方价：把格子清空即可（清空的格子、整行都空的模型会自动从设置里消失）。
-            </p>
-          )
+          <p className="dsh-ux-mini">
+            当前有覆盖价生效。想全部回到官方价：把格子清空即可（清空的格子、整行都空的模型会自动从设置里消失）。
+          </p>
+        )
         : null}
-      <p style={hintInfo}>
-        美元口径的说明：官方中英文页各自公布一套价，<strong>不是</strong>用汇率换算的
-        （Flash 两页之比约 6.667、Pro 约 6.82）。本插件按官方原值分别存两列；
-        只有在你<strong>只填人民币覆盖价</strong>时，美元列才按 1 USD = {CNY_PER_USD} 元折算。
-      </p>
-    </div>
+
+      {/* ── 说明（原来铺在页面上的那几段，全部收进这里）───────────────── */}
+      <Note label="计价说明（刊例价 / 价格档 / 峰谷 / 非 DeepSeek）">
+        <p>
+          这里改的<strong>只是本插件显示的费用估算</strong>：不动 DSH 的计费，也不改模型请求。
+          <strong>留空＝沿用官方价</strong>（输入框里的灰字就是官方价），填了才算覆盖；
+          单位是<strong>元 / 1M tokens</strong>，DeepSeek 高峰价是空闲价的 2 倍。
+        </p>
+        <p><strong>刊例价快照：</strong>{PRICE_VERIFIED_AT}（官方价格页的核对日期；你填了覆盖价就以你填的为准）。</p>
+        <p>
+          <strong>价格档：</strong>按每笔用量<strong>发生时刻</strong>生效的档结算 —— 官方 2026-09-10 调过一次
+          Flash 的价，所以 8 月跑的会话永远按 8 月的价算，不会因为你今天同步了新价而变。跨了档的会话在
+          金额胶囊里会多一行"按各自发生时刻"的说明。
+        </p>
+        <p>
+          <strong>峰谷：</strong>北京时间工作日 09:00–12:00、14:00–18:00 为高峰（<strong>不含法定节假日</strong>）；
+          周末与法定节假日<strong>全天谷价</strong>。调休补班的周末仍按谷价（官方说的是"周六、周日全天谷价"，
+          2026-10-10 那个周六也算谷价），所以自动获取只收"放假"的那几天。
+        </p>
+        <p>
+          <strong>非 DeepSeek：</strong>按同步来的第三方价目算，未含中转加价，<strong>实际扣费以各家账单为准</strong>；
+          价目里没有的模型会显示「未定价」（按 0 计），点「同步第三方价目」或直接给那一行填价即可。
+        </p>
+      </Note>
+
+      <Note label="同步抓什么、美元口径">
+        <p>
+          「官方价」抓官方价格页两页（约 24 KB）：<strong>有变化才新增一个价格档</strong>，历史用量仍按发生时刻的旧档结算。
+          「第三方价目」抓 models.dev（约 5 MB，压缩后约 450 KB 落盘），给非 DeepSeek 模型用。
+          「法定节假日」抓 {HOLIDAY_SOURCE_LABEL}（每年一个几 KB 的 JSON，只收"放假"那几天）。
+        </p>
+        <p>
+          没点过「同步第三方价目」时，非 DeepSeek 模型会用<strong>内置快照价</strong>
+          （models.dev 快照 {PROVIDER_PRICES_SNAPSHOT_AT}，11 个 provider / 346 个模型，可能已过时；
+          点一次同步就会被最新数据盖住）。
+        </p>
+        <p>
+          美元口径：官方中英文页各自公布一套价，<strong>不是</strong>用汇率换算的（Flash 两页之比约 6.667、
+          Pro 约 6.82）。本插件按官方原值分别存两列；只有在你<strong>只填人民币覆盖价</strong>时，
+          美元列才按 1 USD = {CNY_PER_USD} 元折算。
+        </p>
+      </Note>
+    </>
   )
 }

@@ -23,7 +23,7 @@ opt-in through two layers of switches, and nothing here touches your conversatio
 8. **Cost capsule** — per-session cost from DeepSeek's list price, with per-model peak/off-peak prices you can
    override, **Chinese public holidays fetched automatically**, an account-balance reader, and one-click price
    sync (official page + models.dev).
-10. **One-click “restart DSH”** in the settings-card header.
+10. **One-click “restart DSH”** in the settings-page header.
 
 Install with `dsh plugin --profile <name> add dsh-composer-ux`, then **restart DSH** (a page refresh is not
 enough for host-side changes). The built `lib/` ships in the package **and** in this repository, so there is
@@ -80,10 +80,16 @@ Then restart `dsh web` (or use the plugin's own **Restart DSH** button once it i
 
 ### Two layers of switches
 
-The settings page has a **master switch** (default: on) plus one switch per card for the first seven cards.
-A section is active only when *both* are on (`enabled && sectionSwitch`). The first six cards default to
-**off**; the **stats line** card defaults to on (it is the only exception); the **cost** card has no card-level
-switch because the capsule is always visible.
+The settings page has a **master switch** (default: on) card at the top, then four groups —
+**Input / Interface / Cost / System** — with **nine rows**. Each row header carries a **summary chip**
+(what that row is currently set to), a **per-row switch**, and a chevron; opening one row closes the others.
+A section is active only when *both* switches are on (`enabled && sectionSwitch`). The first six rows default
+to **off**; the **stats line** row defaults to on (it is the only exception); **cost** and **diagnostics**
+have no row-level switch (a capsule that is always visible, and a read-only probe).
+
+Long explanations never sit on the page: every row keeps at most one grey line, and the full rationale lives
+behind a collapsed **“说明 ▸”** disclosure. Geometry is copied from DSH's own settings page (20 px cards,
+13 px body text), so switching between the two pages does not “jump”.
 
 The same build supports **DSH 0.1.6 and 0.1.7** — the settings service changed shape between those releases
 (`settingsScope.bind` → `configForms.get`, host-side `settings.register` removed, new event names), so the code

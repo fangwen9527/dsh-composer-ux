@@ -468,7 +468,7 @@ const cases = [
     from: '                            value={valueOf(key, peak, field)}',
     to: "                            value={valueOf(key, peak, field) === '' ? '0' : valueOf(key, peak, field)}",
     test: 'test/settings-render.mjs',
-    expect: '单价格子 value 是空串',
+    expect: '单价格子的 value 是空的',
   },
   // ── 0.10.0 新增：峰谷三边界 + 价格档 era + 未定价 + 余额白名单 + 同步保险 ──────
   // 这一组是 0.9.1 大改后补的：每条都对应一处"拆掉之后金额会算错 / 钥匙会交出去"。
@@ -1336,10 +1336,10 @@ const cases = [
   {
     name: "HN 「设置面板」概览不再兜底（干净 profile 上又显示 undefined×undefined）",
     file: "src/client/SettingsSection.tsx",
-    from: "  const panelSize = typeof settings.panelWidth === 'number' && typeof settings.panelHeight === 'number'\n    ? `${settings.panelWidth}×${settings.panelHeight}`\n    : '尺寸用官方默认'",
+    from: "  const panelSize = typeof settings.panelWidth === 'number' && typeof settings.panelHeight === 'number'\n    ? `${settings.panelWidth}×${settings.panelHeight}`\n    : '官方默认'",
     to: "  const panelSize = `${settings.panelWidth}×${settings.panelHeight}`",
     test: "test/settings-render.mjs",
-    expect: "「设置面板」概览不再出现 undefined×undefined",
+    expect: "没有 undefined / NaN",
   },
   {
     name: "HP 打开面板不再回到默认那半（用户 2026-10-10 的「默认收着」失效）",
@@ -1408,8 +1408,8 @@ const cases = [
   {
     name: "IK 重启确认条被挪回卡片之后（用户抱怨的那个位置）",
     file: "src/client/SettingsSection.tsx",
-    from: "        <RestartBanner restart={restart} />\n        {/* 0.22.0 自检",
-    to: "        {/* 0.22.0 自检",
+    from: "      <RestartBanner restart={restart} />\n\n",
+    to: "\n",
     test: "test/client-registration.mjs",
     expect: "❗确认条挂在抬头正下方",
   },
@@ -1488,7 +1488,7 @@ const cases = [
   {
     name: "ID 市场清单版本与包版本漂了",
     file: "dsh-plugin.json",
-    from: "\"version\": \"0.29.5\",",
+    from: "\"version\": \"0.30.0\",",
     to: "\"version\": \"0.0.0\",",
     test: "test/doctor.mjs",
     expect: "版本一致",

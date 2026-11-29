@@ -34,9 +34,9 @@ export const row: CSSProperties = {
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 12,
-  minHeight: 40,
+  minHeight: 36,
   padding: '10px 0',
-  borderTop: '1px solid var(--dsw-alias-border-l2)',
+  borderTop: '1px solid var(--dsw-alias-border-l1)',
 }
 
 /** 行内标签区。 */
@@ -48,14 +48,14 @@ export const rowText: CSSProperties = {
 /** 行标题。 */
 export const rowTitle: CSSProperties = {
   color: 'var(--dsw-alias-label-primary)',
-  fontSize: 12.5,
+  fontSize: 13,
   lineHeight: 1.45,
 }
 
 /** 行说明。 */
 export const rowDesc: CSSProperties = {
   color: 'var(--dsw-alias-label-tertiary)',
-  fontSize: 11.5,
+  fontSize: 12,
   lineHeight: 1.55,
   marginTop: 2,
 }
@@ -63,10 +63,10 @@ export const rowDesc: CSSProperties = {
 /** 键位显示胶囊。 */
 export const kbd: CSSProperties = {
   color: 'var(--dsw-alias-label-primary)',
-  background: 'var(--dsw-alias-bg-layer-1)',
-  border: '0.5px solid var(--dsw-alias-border-l2)',
+  background: 'var(--dsw-alias-interactive-bg-hover)',
+  border: '1px solid var(--dsw-alias-border-l2)',
   borderRadius: 6,
-  padding: '3px 8px',
+  padding: '4px 8px',
   fontSize: 12,
   fontFamily: 'var(--dsw-font-family)',
   whiteSpace: 'nowrap',
@@ -74,11 +74,12 @@ export const kbd: CSSProperties = {
 
 /** 预设/动作小按钮。 */
 export const pill: CSSProperties = {
-  background: 'var(--dsw-alias-interactive-bg-hover)',
+  background: 'transparent',
   color: 'var(--dsw-alias-label-secondary)',
-  border: '0.5px solid var(--dsw-alias-border-l2)',
-  borderRadius: 999,
-  padding: '4px 10px',
+  border: '1px solid var(--dsw-alias-border-l2)',
+  borderRadius: 8,
+  height: 26,
+  padding: '0 10px',
   fontSize: 12,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
@@ -87,15 +88,17 @@ export const pill: CSSProperties = {
 /** 选中态按钮。 */
 export const pillActive: CSSProperties = {
   ...pill,
-  color: 'var(--dsw-alias-button-primary-fill)',
-  borderColor: 'var(--dsw-alias-button-primary-fill)',
+  background: 'var(--dsw-alias-interactive-bg-hover)',
+  color: 'var(--dsw-alias-label-primary)',
+  borderColor: 'var(--dsw-alias-label-tertiary)',
+  fontWeight: 600,
 }
 
 /** 单行文本输入（跟随主题令牌）。 */
 export const textInput: CSSProperties = {
-  background: 'var(--dsw-alias-bg-layer-1)',
+  background: 'var(--dsw-alias-interactive-bg-hover)',
   color: 'var(--dsw-alias-label-primary)',
-  border: '0.5px solid var(--dsw-alias-border-l2)',
+  border: '1px solid var(--dsw-alias-border-l2)',
   borderRadius: 8,
   padding: '6px 9px',
   fontSize: 12,
@@ -215,7 +218,7 @@ export const quickPanel: CSSProperties = {
   position: 'fixed',
   // 同 `menu`：刻意保留 9999，理由见那里。
   zIndex: 9999,
-  width: 420,
+  width: 440,
   maxWidth: 'calc(100vw - 24px)',
   maxHeight: 'min(60vh, 520px)',
   display: 'flex',
@@ -236,8 +239,8 @@ export const quickPanel: CSSProperties = {
 
 /** 面板顶部区（标题 + 档位 + 优化按钮）。 */
 export const quickPanelHead: CSSProperties = {
-  padding: '10px 12px 8px',
-  borderBottom: '0.5px solid var(--dsw-alias-border-l2)',
+  padding: '12px 14px 10px',
+  borderBottom: '1px solid var(--dsw-alias-border-l1)',
   display: 'flex',
   flexDirection: 'column',
   gap: 8,
@@ -263,9 +266,9 @@ export const quickTierRow: CSSProperties = {
   display: 'inline-flex',
   gap: 2,
   padding: 2,
-  borderRadius: 999,
-  background: 'var(--dsw-alias-bg-layer-1)',
-  border: '0.5px solid var(--dsw-alias-border-l2)',
+  borderRadius: 8,
+  background: 'transparent',
+  border: '1px solid var(--dsw-alias-border-l2)',
 }
 
 /** 单个档位按钮。 */
@@ -275,8 +278,9 @@ export const quickTierButton: CSSProperties = {
   color: 'var(--dsw-alias-label-tertiary)',
   fontSize: 11,
   lineHeight: 1,
-  padding: '4px 8px',
-  borderRadius: 999,
+  height: 22,
+  padding: '0 9px',
+  borderRadius: 6,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
 }
@@ -299,9 +303,10 @@ export const quickPrimaryButton: CSSProperties = {
   justifyContent: 'center',
   gap: 6,
   width: '100%',
-  padding: '7px 12px',
+  height: 32,
+  padding: '0 12px',
   borderRadius: 8,
-  border: '0.5px solid var(--dsw-alias-button-primary-fill)',
+  border: '1px solid var(--dsw-alias-button-primary-fill)',
   background: 'var(--dsw-alias-button-primary-fill)',
   color: 'var(--dsw-alias-label-primary-foreground)',
   fontSize: 12,
@@ -335,8 +340,8 @@ export const quickItem: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 8,
-  padding: '5px 8px',
-  borderRadius: 7,
+  padding: '6px 8px',
+  borderRadius: 8,
   cursor: 'pointer',
   background: 'transparent',
   border: 'none',
@@ -476,12 +481,13 @@ export const quickCategoryRow: CSSProperties = {
 
 /** 单个分类标签。 */
 export const quickCategoryTab: CSSProperties = {
-  border: '0.5px solid var(--dsw-alias-border-l2)',
+  border: '1px solid var(--dsw-alias-border-l2)',
   background: 'transparent',
   color: 'var(--dsw-alias-label-tertiary)',
   fontSize: 11,
+  height: 24,
   lineHeight: 1,
-  padding: '4px 8px',
+  padding: '0 9px',
   borderRadius: 999,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
@@ -495,7 +501,8 @@ export const quickCategoryTab: CSSProperties = {
  *  也就不会重演 0.2.0 那次「深色主题白底白字」。 */
 export const quickCategoryTabActive: CSSProperties = {
   ...quickCategoryTab,
-  border: '0.5px solid var(--dsw-alias-brand-primary)',
+  background: 'var(--dsw-alias-interactive-bg-hover)',
+  border: '1px solid var(--dsw-alias-label-tertiary)',
   color: 'var(--dsw-alias-label-primary)',
   fontWeight: 600,
 }
@@ -554,8 +561,9 @@ export const dockButtonGhost: CSSProperties = {
   border: 0,
   background: 'transparent',
   color: 'var(--dsw-alias-label-tertiary)',
-  borderRadius: 999,
-  padding: '3px 8px',
+  borderRadius: 8,
+  height: 26,
+  padding: '0 8px',
   fontSize: 11,
   lineHeight: 1.6,
   cursor: 'pointer',
@@ -675,11 +683,12 @@ export const dockButtons: CSSProperties = {
 
 /** 次要按钮。 */
 export const dockButton: CSSProperties = {
-  border: '0.5px solid var(--dsw-alias-border-l2)',
+  border: '1px solid var(--dsw-alias-border-l2)',
   background: 'transparent',
   color: 'var(--dsw-alias-label-secondary)',
-  borderRadius: 999,
-  padding: '3px 10px',
+  borderRadius: 8,
+  height: 26,
+  padding: '0 10px',
   fontSize: 11,
   lineHeight: 1.6,
   cursor: 'pointer',
@@ -797,8 +806,9 @@ export const optSegmented: CSSProperties = {
 export const optSegButton: CSSProperties = {
   flex: '1 1 auto',
   minWidth: 0,
-  padding: '3px 6px',
-  border: '0.5px solid var(--dsw-alias-border-l2)',
+  height: 24,
+  padding: '0 6px',
+  border: '1px solid var(--dsw-alias-border-l2)',
   background: 'transparent',
   color: 'var(--dsw-alias-label-secondary)',
   borderRadius: 6,
@@ -813,9 +823,9 @@ export const optSegButton: CSSProperties = {
 /** 选中的分段按钮。 */
 export const optSegButtonActive: CSSProperties = {
   ...optSegButton,
-  background: 'var(--dsw-alias-bg-layer-1)',
+  background: 'var(--dsw-alias-interactive-bg-hover)',
   color: 'var(--dsw-alias-label-primary)',
-  borderColor: 'var(--dsw-alias-label-primary)',
+  borderColor: 'var(--dsw-alias-label-tertiary)',
   fontWeight: 600,
 }
 

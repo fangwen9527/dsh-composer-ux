@@ -1,22 +1,21 @@
 /**
- * 设置页「真渲染」测试（**手动跑**，不在 `npm test` 里）：
+ * 设置页「真渲染」测试：用 `react-dom/server` 把设置页真的渲成 HTML，断言可见文本与 DOM 结构。
  *
- *   node test/settings-render.mjs
+ *   node test/settings-render.mjs            # 跑断言
+ *   node test/settings-render.mjs --dump      # 只把每一栏的文本打出来（改版式时用）
  *
- * 为什么要有这个文件：这套件一直没有 React 渲染器，设置页的版式只能靠"搜源码字符串"来护栏
- * —— 那是最弱的一层（把 `{settings.menuMode === 'custom' && (` 改成 `{true && (` 它照样绿）。
- * 这里用 `react-dom/server` 把设置页**真的渲染成 HTML**，断言可见文本与 DOM 结构：
- * 标题行还有没有第二个入口、三档说明是否互斥、那 7 行条目开关到底在不在「自定义」档里。
+ * ## 0.30.0 重写的原因
  *
- * 依赖：react / react-dom **不在本包的依赖里**（客户端半用平台种子词，运行时由 DSH 注入），
- * 所以这里向 profile 借一份来跑；借不到就直接失败退出（手动测试不许"静默跳过"）。
+ * 版式推倒重来之后，旧断言里有一半在钉"旧的像素"（`dsh-ux-cardName` 切片、`<input type=checkbox>`
+ * 的数量、"高峰（元 / 1M）"这种小标题文案）。那些是**实现细节**，不是行为。这一版按"用户能看见什么、
+ * 能得到什么保证"重写，并新增一条这个版式最重要、也最容易被改坏的护栏：
+ *
+ *   **折叠状态下一栏里不许出现整段解释** —— 每栏折叠时最多一行灰字 + 一颗概览芯片。
+ *   长说明必须待在 `<details>` 里（默认收起）。
+ *
+ * 依赖：react / react-dom 不在本包 dependencies 里（客户端半用平台种子词，运行时由 DSH 注入），
+ * 所以这里向 profile 借一份来跑；借不到就直接失败退出（不静默跳过）。
  * 可用环境变量覆盖 profile 位置：`CUX_PROFILE`（默认 web profile 的 package.json 路径）。
- *
- * ⚠️ 两个已知偏差（都是这个测试自己的，不是被测代码的）：
- *  1. `FoldCard` 的展开状态在组件内部（`useState(false)`），SSR 里点不动 ⇒ 打包时**在内存里**
- *     把那一行改成 `useState(true)`。锚点找不到就直接报错退出（不静默放行）。
- *  2. 断言只看**去掉标签后的可见文本**：三枚胶囊的 `title` 里也带着那三句话，按 HTML 搜会把
- *     悬停提示误当成"说明没互斥"（第一版就误报了 3 项，都是假红）。
  */
 import { build } from 'esbuild'
 import { createRequire } from 'node:module'
@@ -24,16 +23,15 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const REPO = process.cwd()
-const PATCH_FROM = 'const [open, setOpen] = useState(false)'
-const PATCH_TO = 'const [open, setOpen] = useState(true)'
+/** 展开态在页面手里（`openKey`，同时只开一栏），SSR 里点不动 ⇒ 打包时在内存里全开。 */
+const PATCH_FROM = 'open: openKey === id,'
+const PATCH_TO = 'open: true,'
+
 /**
  * 找一份能解析出 react / react-dom 的 package.json。
  *
- * 顺序：本仓自己的 node_modules（**0.12.0 起 react/react-dom 是 devDependencies**）
+ * 顺序：本仓自己的 node_modules（react/react-dom 是 devDependencies）
  * → 环境变量 CUX_PROFILE 指定的 profile → 本机默认 profile（历史路径，保留为兼容）。
- *
- * 为什么要改：以前只能向本机 DSH profile 借，于是 CI（三平台、干净检出）
- * 永远拿不到 react、这两个渲染套件在 CI 上直接 exit 2 —— 0.12.0 首次三平台 CI 就是这么红的。
  */
 function resolveReact() {
   const candidates = [
@@ -112,7 +110,7 @@ const result = await build({
         const { readFile } = await import('node:fs/promises')
         const text = await readFile(args.path, 'utf8')
         if (!text.includes(PATCH_FROM)) {
-          return { errors: [{ text: `展开态锚点没找到（FoldCard 被重构了？）：${PATCH_FROM}` }] }
+          return { errors: [{ text: `展开态锚点没找到（行头被重构了？）：${PATCH_FROM}` }] }
         }
         return { contents: text.replace(PATCH_FROM, PATCH_TO), loader: 'tsx' }
       })
@@ -122,52 +120,80 @@ const result = await build({
 
 const code = result.outputFiles[0].text
 const mod = { exports: {} }
-// 产物是 CJS：用借来的 require 解析 react / react-dom。
 new Function('require', 'module', 'exports', code)(customRequire, mod, mod.exports)
 const render = mod.exports.renderWith
 
+// ── 渲染样本 ──────────────────────────────────────────────────────────────
 const html = {
   official: render('official'),
   browser: render('browser'),
   custom: render('custom'),
 }
-/** 带覆盖价的那一版（「金额」栏要能显示已填的值与自定义行）。
- *  第三方行的价要写进 **offPeak** 那一格：0.10.0 起非 DeepSeek 行只渲染"平坦价"一档，
- *  界面读的就是 offPeak（与 `pricing.ts` 的 `override?.offPeak ?? override?.peak` 一致）。 */
+/** 带覆盖价：第三方行的价写进 **offPeak** 那一格（平坦价行只读写这一档）。 */
 const priced = render('official', '', {
   'deepseek-flash': { peak: { miss: 3 }, offPeak: { out: 4.5 } },
   'my-relay': { offPeak: { miss: 9 } },
 })
-/** 自定义节假日 + 同步过第三方价目的那一版（标题行概览要把这两件事说出来）。 */
+/** 自定义节假日 + 同步过第三方价目：概览要把这两件事说出来。 */
 const synced = render('official', '', undefined, {
   peakHolidays: ['2026-10-01', '2026-10-02'],
-  syncedPrices: { modelsDevAt: Date.parse('2026-10-01T00:00:00Z'), modelsDevCount: 123 },
+  syncedPrices: {
+    modelsDevAt: Date.parse('2026-10-01T00:00:00Z'),
+    modelsDevCount: 123,
+    holidaysAt: Date.parse('2026-11-05T11:22:50Z'),
+    holidayYears: [2026, 2027],
+  },
+  priceAutoSync: true,
 })
+/** 自动获取到节假日（且自动同步关着）：来源行要说清"取到时间 / 天数 / 并集"。 */
+const autoHoliday = render('official', '', undefined, {
+  syncedPrices: {
+    holidaysAt: Date.parse('2026-11-05T11:22:50Z'),
+    holidays: ['2026-10-01', '2026-10-02', '2026-10-03'],
+    holidayYears: [2026],
+  },
+})
+/** 总开关关掉。 */
+const disabled = render('official', '', undefined, { enabled: false })
+/** 写入失败说明条。 */
+const noticed = render('official', '写入「enabled」被宿主拒绝。')
+/** 关掉余额查询：刷新按钮必须是禁用的。 */
+const balanceOff = render('official', '', undefined, { balanceEnabled: false })
+/** 存过尺寸 / 自定义键位。 */
+const sized = render('official', '', undefined, { panelWidth: 834, panelHeight: 550, sendKey: 'Ctrl+Shift+Enter' })
 
-/** 按 `<span class="dsh-ux-cardName">` 把六张卡切开（比按正文里的字找起点可靠）。 */
+// ── 切片 / 文本 helper ────────────────────────────────────────────────────
+/**
+ * 按 `<span class="dsh-ux-rowHeadName">` 切出一栏。
+ *
+ * 为什么按行头名而不是按可见文本：同一个词在概览芯片、说明正文、`?` 气泡的 title 里都可能出现，
+ * 按文本找起点会把别的栏切进来。
+ */
 function cardOf(source, name) {
-  const parts = source.split('<span class="dsh-ux-cardName">')
+  const parts = source.split('<span class="dsh-ux-rowHeadName">')
   const hit = parts.find(part => part.startsWith(`${name}</span>`))
   return hit ?? ''
 }
-const bodyOf = card => card.slice(card.indexOf('dsh-ux-cardBody'))
+/** 卡内正文 = 展开后的明细块（`<div class="dsh-ux-inset">` 起）。 */
+const bodyOf = card => (card.includes('class="dsh-ux-inset"') ? card.slice(card.indexOf('class="dsh-ux-inset"')) : '')
+/** 行头 = 名字 + 概览芯片 + 从属控件 + 开关 + 箭头。 */
 const headerOf = card => {
-  const cut = card.indexOf('dsh-ux-cardBody')
-  const head = cut === -1 ? card : card.slice(0, cut)
-  return head.slice(0, head.lastIndexOf('<'))
+  const cut = card.indexOf('class="dsh-ux-inset"')
+  return cut === -1 ? card : card.slice(0, cut)
 }
-/** 去掉标签后的可见文本（属性里的 title 提示不算可见文本，见文件头偏差 2）。 */
+/** 去掉标签后的可见文本（属性里的 title 不算可见文本）。 */
 const textOf = part => part
   .replace(/<[^>]*>/g, '\n')
   .split('\n')
   .map(line => line.trim())
   .filter(line => line !== '')
   .join(' | ')
-
-const MENU_ROW_KEYS = [
-  '快捷键 Ctrl+Z', '快捷键 Ctrl+Y', '快捷键 Ctrl+X', '快捷键 Ctrl+C', '快捷键 Ctrl+V', '快捷键 Ctrl+A',
-]
-const MENU_LABELS = ['撤销', '重做', '剪切', '复制', '粘贴', '删除', '全选']
+/**
+ * 折叠状态下真正看得见的文本：把 `<details>` 整块挖掉。
+ *
+ * 这是 0.30.0 那条核心承诺的判据 —— 长解释默认是收起的，所以折叠态里不该出现它们。
+ */
+const foldedTextOf = part => textOf(part.replace(/<details[\s\S]*?<\/details>/g, ''))
 
 let passes = 0
 let failures = 0
@@ -177,338 +203,277 @@ function check(name, ok, detail = '') {
   console.log(`  ${ok ? '✓' : '✗'} ${name}${detail === '' ? '' : ` — ${detail}`}`)
 }
 
-console.log('1. 设置页能真的渲染出来（六张卡都在）')
-for (const [mode, source] of Object.entries(html)) {
-  const names = ['键位', '快捷指令', '设置面板', '默认终端', '统计行', '金额']
-  const missing = names.filter(name => cardOf(source, name) === '')
-  check(`${mode}：六张卡都渲染出来了`, missing.length === 0, missing.join(' / '))
+const SECTIONS = ['键位', '快捷指令', '设置面板', '侧边栏', '统计行', '金额', '默认终端', '自启动', '自检']
+
+// ── dump 模式：改版式时先看这里 ───────────────────────────────────────────
+if (process.argv.includes('--buttons')) {
+  const body = bodyOf(cardOf(html.official, '金额'))
+  const tags = body.match(/<button[^>]*>/g) ?? []
+  console.log(tags.filter(tag => tag.includes('disabled')).join('\n') || '（没有 disabled 的按钮）')
+  process.exit(0)
 }
 
-console.log('\n1.1 统计行卡：说清"不撒谎"与作用范围，且只有一个开关')
-for (const [mode, source] of Object.entries(html)) {
-  const card = cardOf(source, '统计行')
+if (process.argv.includes('--dump')) {
+  for (const name of SECTIONS) {
+    const card = cardOf(html.official, name)
+    console.log(`\n=== ${name} ===`)
+    console.log('  头：', textOf(headerOf(card)))
+    console.log('  体：', textOf(bodyOf(card)))
+    console.log('  折叠可见：', foldedTextOf(headerOf(card) + bodyOf(card)))
+  }
+  process.exit(0)
+}
+
+console.log('1. 页面骨架：九栏都在，四个分组，页头有标题与出口')
+{
+  for (const [mode, source] of Object.entries(html)) {
+    const missing = SECTIONS.filter(name => cardOf(source, name) === '')
+    check(`${mode}：九栏都渲染出来了`, missing.length === 0, missing.join(' / '))
+  }
+  const page = html.official
+  check('页头有标题与一句描述',
+    page.includes('class="dsh-ux-pageTitle"') && page.includes('输入体验')
+    && textOf(page.slice(page.indexOf('dsh-ux-pageDesc'), page.indexOf('dsh-ux-pageDesc') + 400)).includes('键位'))
+  check('页头右端有 GitHub / 官网 / 刷新 / 重启 DSH',
+    page.includes('href="https://github.com/fangwen9527/dsh-composer-ux"')
+    && page.includes('刷新') && page.includes('重启 DSH'))
+  for (const group of ['输入', '界面', '费用', '系统']) {
+    check(`分组「${group}」在`, page.includes(`>${group}</h3>`))
+  }
+  check('总开关在唯一那张卡里（dsh-ux-card + dsh-ux-heroName）',
+    page.includes('class="dsh-ux-card"') && page.includes('class="dsh-ux-heroName"'))
+}
+
+console.log('\n2. 折叠态不留长文（0.30.0 的核心承诺）')
+{
+  for (const name of SECTIONS) {
+    const card = cardOf(html.official, name)
+    const body = bodyOf(card)
+    // 判据一：正文里不许有段落（<p>）与硬换行（<br>）—— 那正是"整段解释铺在控件前面"的形状。
+    // 段落只允许待在 <details>（说明折叠）里，那里默认是收起的。
+    const outsideDetails = body.replace(/<details[\s\S]*?<\/details>/g, '')
+    // 单行小字（`.dsh-ux-mini`）与错误提示不算段落：它们本来就只有一行。
+    check(`${name}：正文里没有段落（<p> / <br> 只在说明折叠里）`,
+      !/<p(?![^>]*dsh-ux-mini)(?![^>]*dsh-ux-hintError)[\s>]/.test(outsideDetails)
+      && !/<br[\s/>]/.test(outsideDetails),
+      `${(outsideDetails.match(/<p[\s>]/g) ?? []).length} 个 <p>`)
+    // 判据二：每一行灰字都得是一行以内（≤ 90 字），不许变成小作文。
+    const folded = foldedTextOf(headerOf(card) + body)
+    const longest = folded.split(' | ').reduce((max, line) => Math.max(max, line.length), 0)
+    check(`${name}：折叠时最长一行 ≤ 90 字`, longest <= 90, `最长一行 ${longest} 字`)
+  }
+}
+
+console.log('\n3. 总开关关掉时只剩页头 + 那张卡')
+{
+  check('四组都不渲染', !disabled.includes('class="dsh-ux-group"'))
+  check('九栏都不渲染', SECTIONS.every(name => cardOf(disabled, name) === ''))
+  check('页头与总开关仍在（留着重新开启）',
+    disabled.includes('class="dsh-ux-pageTitle"') && disabled.includes('class="dsh-ux-heroName"'))
+}
+
+console.log('\n4. 键位栏')
+{
+  const card = cardOf(html.official, '键位')
+  const head = textOf(headerOf(card))
+  const body = bodyOf(card)
+  check('概览芯片给出当前发送/换行键', head.includes('Enter · Shift+Enter'), head)
+  check('发送键与换行键两行都在', textOf(body).includes('发送键') && textOf(body).includes('换行键'))
+  // 预设是"一个控件分几段"，不是一排各自带描边的胶囊。
+  check('预设渲染成分段控件（dsh-ux-seg + dsh-ux-segBtn）',
+    (body.match(/class="dsh-ux-seg /g) ?? []).length >= 2 || (body.match(/class="dsh-ux-seg"/g) ?? []).length >= 2)
+  check('当前值就是某个预设时不再重复渲染一枚键位胶囊（同一句话不说两遍）',
+    !body.includes('class="dsh-ux-kbd"'))
+  check('说明「键位规则」在折叠块里，不在正文表面',
+    body.includes('<details') && textOf(body).includes('键位规则与自定义')
+    && !foldedTextOf(body).includes('未绑定的 Enter 系按键'))
+  check('有「恢复默认」这一行',
+    textOf(body).includes('恢复默认'))
+}
+{
+  const card = cardOf(sized, '键位')
+  const head = textOf(headerOf(card))
+  check('自定义键位时概览如实显示（Ctrl+Shift+Enter）', head.includes('Ctrl+Shift+Enter'), head)
+  check('自定义键位时补一枚键位胶囊显示它', bodyOf(card).includes('class="dsh-ux-kbd"'))
+}
+
+console.log('\n5. 快捷指令栏')
+{
+  const card = cardOf(html.official, '快捷指令')
   const body = bodyOf(card)
   const text = textOf(body)
   const head = textOf(headerOf(card))
-  check(`${mode}：说清"会凑成 100 就继续加位"这条不撒谎规则`,
-    text.includes('不撒谎') && text.includes('99.9999%'))
-  check(`${mode}：说清口径与官方一致（三个桶）`,
-    text.includes('缓存读 ÷（未缓存输入 + 缓存读 + 缓存写）'), text)
-  check(`${mode}：说清只改输入框下面那一行（弹窗不动 + 同步无障碍名字）`,
-    text.includes('每轮用量弹窗') && text.includes('保持官方原样') && text.includes('无障碍名字'))
-  // 0.7.0 早期版本这里还有两个子开关（三位小数 / 加宽统计行）。撤掉加宽之后只剩一个功能，
-  // 就不该再有同义的子开关：**开关只能出现在标题行**，卡内只剩说明文字。
-  check(`${mode}：卡内没有第二个开关（开关只在标题行）、也没有撤掉的"加宽"字样`,
-    !body.includes('role="switch"') && !text.includes('加宽') && !text.includes('260px'), text)
-  check(`${mode}：概览行给出位数`,
-    head.includes('3 位小数'), head)
+  check('概览写清条数、分类数与当前档位',
+    /9 条/.test(head) && /1 分类/.test(head) && head.includes('标准'), head)
+  check('优化强度是四档分段控件', text.includes('优化强度') && (body.match(/>关闭<|>轻度<|>标准<|>重度</g) ?? []).length >= 4)
+  const switches = (body.match(/role="switch"/g) ?? []).length
+  check('四个子开关（上下文 / 台账 / 保留结果框 / 只读查证）都在', switches === 4, String(switches))
+  check('提示词编辑器与清单编辑器都在',
+    text.includes('每档提示词') && text.includes('快速指令清单'))
+  check('长说明「这一栏怎么工作」在折叠块里', body.includes('这一栏怎么工作')
+    && !foldedTextOf(body).includes('替你发明一条你没说过的需求'))
 }
 
-console.log('\n5. 写入失败 / 未生效的说明条（0.6.1：点了没反应必须说得出话）')
+console.log('\n6. 设置面板 / 侧边栏 / 统计行')
 {
-  const clean = render('official')
-  check('正常时不渲染说明条',
-    !clean.includes('设置未生效') && !clean.includes('dismissNotice'))
+  const panel = cardOf(html.official, '设置面板')
+  check('面板概览给出"边缘缩放 + 尺寸"',
+    textOf(headerOf(panel)).includes('边缘缩放') && textOf(headerOf(panel)).includes('官方默认'),
+    textOf(headerOf(panel)))
+  check('边缘缩放是正文里的一行开关（不再挤在标题行）',
+    bodyOf(panel).includes('role="switch"') && textOf(bodyOf(panel)).includes('边缘缩放'))
+  check('三个尺寸预设都在',
+    ['默认', '紧凑 640×600', '宽敞 1040×760'].every(label => textOf(bodyOf(panel)).includes(label)))
+  check('存过尺寸时概览给出真实尺寸', textOf(headerOf(cardOf(sized, '设置面板'))).includes('834×550'))
 
-  const notice = '写入「enabled」被宿主拒绝。常见原因：profile 的写入锁被占用。'
-  const shown = render('official', notice)
-  check('有原因时渲染出来，且带上原因原文',
-    shown.includes('设置未生效') && shown.includes(notice))
-  check('说明条带关闭按钮（知道了）', shown.includes('知道了'))
-  check('说明条走的是失败态样式', shown.includes('dsh-ux-restartBannerFailed'))
+  const nav = cardOf(html.official, '侧边栏')
+  const navText = textOf(bodyOf(nav))
+  check('侧边栏：全局面板三档（不折叠 / 一条 / 图标）',
+    navText.includes('全局面板') && navText.includes('不折叠') && navText.includes('图标'))
+  check('侧边栏：说清"打开时总是收起、不记住展开"',
+    navText.includes('总是收起') && navText.includes('不记住展开'))
+  check('侧边栏：底部区也在这一组里，并说明打开时收起',
+    navText.includes('底部区') && navText.includes('收起中'))
+  check('侧边栏：这一栏没有开关（形态本身可选"不折叠"）',
+    !headerOf(nav).includes('role="switch"'))
+
+  const stats = cardOf(html.official, '统计行')
+  check('统计行：概览给出位数', textOf(headerOf(stats)).includes('3 位小数'))
+  check('统计行：正文里没有第二个开关', !bodyOf(stats).includes('role="switch"'))
+  check('统计行：不撒谎规则在折叠块里',
+    bodyOf(stats).includes('99.9999%') && !foldedTextOf(bodyOf(stats)).includes('99.9999%'))
 }
 
-console.log('\n6. 抬头右端：新增的「刷新」按钮（官方桌面版里「重启」不可能生效）')
-{
-  // 注意：不能用 cardOf('输入体验') —— 那张卡的卡名是 `<h2 class="dsh-ux-cardName">`，
-  // 而 cardOf 是按 `<span class="dsh-ux-cardName">` 切片的（其余五张卡都是 span）。
-  // 整页找更稳，而且这两枚按钮全页各只有一枚。
-  const page = html.official
-  const refresh = /<button[^>]*>刷新<\/button>/.exec(page)?.[0] ?? ''
-  const restart = /<button[^>]*>重启 DSH<\/button>/.exec(page)?.[0] ?? ''
-  // 结构类断言只验"出现过"是最弱的一种（见交接文档 §7.25）：这里既查元素形状、
-  // 又查它真的可点，再比它与「重启 DSH」的先后 —— 光加一个按钮、或把它塞到
-  // 「重启」后面都应当被判失败。
-  check('页面里有「刷新」按钮（真的是 <button>）', refresh !== '')
-  check('刷新初始可点（不带 disabled）', refresh !== '' && !refresh.includes('disabled'))
-  check('刷新排在「重启 DSH」之前（轻的在前）',
-    refresh !== '' && restart !== '' && page.indexOf(refresh) < page.indexOf(restart))
-  check('刷新的 title 说清"不重启、不打断会话"',
-    refresh.includes('不重启 DSH') && refresh.includes('不打断'))
-}
-
-console.log('\n7. 「金额」卡（0.10.0）：两个内置模型 × 峰谷六格 + 平坦价自定义行 + 节假日/提醒/余额/同步')
+console.log('\n7. 金额栏：单价表')
 {
   const card = cardOf(html.official, '金额')
   const body = bodyOf(card)
   const text = textOf(body)
-  const inputs = body.match(/<input[^>]*>/g) ?? []
-  /** 单价格子：只有它们带 `单价` 这个无障碍名。 */
-  const priceInputs = inputs.filter(input => input.includes('单价'))
-  check('渲染出来了，且标题行概览说清"没改价"',
-    card !== '' && textOf(headerOf(card)).includes('按官方刊例价估算'), textOf(headerOf(card)))
-  check('说清只影响本插件估算、留空＝沿用官方价',
-    text.includes('只是本插件显示的费用估算') && text.includes('留空＝沿用官方价'))
-  // 0.11.0：这三句从金额胶囊的明细浮层搬进设置页（用户要求"浮层只留数字"），所以在这里钉住。
-  // ⚠️ `textOf` 把标签换成 ` | `，所以跨元素断开的句子要拆开查（逐字查整句会假红）。
-  check('新增「计价说明」块：刊例价快照日期 + 价格档 + 峰谷判定 + 非 DeepSeek 口径',
-    text.includes('计价说明')
-    && text.includes('刊例价快照：') && text.includes('2026-09-29')
-    && text.includes('按每笔用量') && text.includes('发生时刻') && text.includes('生效的档结算')
-    && text.includes('不含法定节假日') && text.includes('全天谷价')
-    && text.includes('未含中转加价') && text.includes('实际扣费以各家账单为准'))
-  // 0.10.0 的 PRICE_TABLE 只剩两个内置模型（flash / v4-pro），每个两档六格：
-  // 12 格单价 + 1 个「新增模型名」+ 峰谷提醒 5 个控件 + 余额开关 1 个 + 自动同步 1 个 = 20。
-  check('单价框数 = 2 个内置模型 × 6 格（峰谷两档）', priceInputs.length === 2 * 6, String(priceInputs.length))
-  check('输入框总数 = 12 格单价 + 1 个「新增模型名」+ 峰谷提醒 5 个 + 余额开关 1 个 + 自动同步 1 个',
-    inputs.length === 2 * 6 + 1 + 5 + 1 + 1, String(inputs.length))
-  check('两个内置行都是峰谷两档（各一个「高峰（元 / 1M）」+ 一个「空闲（元 / 1M）」）',
-    (body.match(/高峰（元 \/ 1M）/g) ?? []).length === 2
-    && (body.match(/空闲（元 \/ 1M）/g) ?? []).length === 2
-    && (body.match(/平坦价（元 \/ 1M）/g) ?? []).length === 0)
-  check('单价格子 value 是空串（不是 0：留空＝官方价）',
-    priceInputs.every(input => input.includes('value=""')) && priceInputs.length === 12,
-    priceInputs.map(input => /value="([^"]*)"/.exec(input)?.[1]).join(','))
-  // 0.10.0 的 flash 官方价（人民币）：高峰 2 / 0.04 / 8，空闲 1 / 0.02 / 4。
-  check('占位提示就是官方新价（flash 高峰 2 / 0.04 / 8，空闲 1 / 0.02 / 4）',
-    ['2', '0.04', '8', '1', '0.02', '4'].every(value => body.includes(`placeholder="${value}"`))
-    && !body.includes('placeholder="2.05"'),
-    (body.match(/placeholder="[^"]*"/g) ?? []).join(','))
-  check('两个内置模型各一行都渲染了（v4-flash 已退役、不再单开一行）',
-    ['deepseek-flash', 'deepseek-v4-pro'].every(name => text.includes(name))
-    && !body.includes('>deepseek-v4-flash<'))
-  check('别名写在内置行的说明里（deepseek-chat / deepseek-v4-flash 不该另开一行）',
-    text.includes('别名 deepseek-v4-flash') && text.includes('deepseek-chat')
-    && !body.includes('>deepseek-chat<'))
-  check('有「添加」按钮与模型名输入框', text.includes('添加') && text.includes('再加一个模型'))
-  check('内置行的按钮是「恢复官方价」（每行一枚）',
-    (text.match(/恢复官方价/g) ?? []).length >= 2)
-
-  // ── 0.10.0 新增的四段：节假日 / 峰谷提醒 / 余额 / 同步（0.11.0 起含节假日获取）────
-  check('节假日区：一个 textarea + 保存 / 恢复默认 + 当前生效来源（默认=内置 10 天）',
-    (body.match(/<textarea[^>]*>/g) ?? []).length === 1
-    && body.includes('aria-label="法定节假日日期表"')
-    && text.includes('法定节假日（北京日期，一行一个）')
-    && text.includes('保存') && text.includes('恢复默认')
-    && text.includes('10 个日期') && text.includes('来源：内置（国务院办公厅 2026 年安排）'))
-  // 0.11.0：留空 = 用自动获取那份；文本框里**不该**再预填别的（否则"保存"会把自动那份冻成手填）
-  check('0.11.0：节假日文本框默认是空的（留空 = 用自动获取 / 内置），灰字说清这件事',
-    /<textarea[^>]*placeholder="留空 = 用自动获取的那份（没取到就用内置）"/.test(body)
-    && /<textarea[^>]*>\s*<\/textarea>/.test(body))
-  check('0.11.0：没开自动同步时，卡里明说"打开后插件会自己取次年安排"',
-    text.includes('打开下面「同步价目」里的自动同步后，插件会自己取次年安排'))
-  check('0.11.0：生效日期可以展开看（details/summary，默认收起）',
-    body.includes('<details') && text.includes('看当前生效的日期'))
-  const boxes = inputs.filter(input => input.includes('type="checkbox"'))
-  check('峰谷提醒：4 个复选框（默认 启用/进峰前/离峰前 开、系统通知关）+ 提前量默认 5 分钟',
-    boxes.length === 6
-    && boxes.some(box => box.includes('aria-label="启用峰谷提醒"') && box.includes('checked'))
-    && boxes.some(box => box.includes('aria-label="进入高峰前提醒"') && box.includes('checked'))
-    && boxes.some(box => box.includes('aria-label="离开高峰前提醒"') && box.includes('checked'))
-    && boxes.some(box => box.includes('aria-label="额外发浏览器通知"') && !box.includes('checked'))
-    && /aria-label="提前多少分钟提醒"[^>]*value="5"/.test(body))
-  // 0.10.0 后补：自动同步（默认**关** —— 会自己出网的开关不该默认开）；0.11.0 起它**也管节假日**
-  check('同步区：自动同步复选框默认关 + 说清两件事的频率',
-    boxes.some(box => box.includes('aria-label="自动同步官方价与节假日"') && !box.includes('checked'))
-    && text.includes('自动同步（价格每天一次、节假日每 30 天复核）'))
-  check('说清"没同步过时用内置快照价"（并带快照日期，免得看着像实时价）',
-    text.includes('内置快照价') && /models\.dev 快照 20\d\d-\d\d-\d\d/.test(text))
-  check('余额：复选框默认开 + 「刷新」按钮（关掉时禁用）+ 说清 Key 只在宿主半读',
-    boxes.some(box => box.includes('aria-label="启用余额查询"') && box.includes('checked'))
-    && text.includes('刷新') && text.includes('API Key 只在宿主半读取'))
-  check('同步区：三个独立按钮（官方价 / 第三方价目 / 法定节假日），初始都可点',
-    text.includes('同步官方价') && text.includes('同步第三方价目') && text.includes('获取法定节假日')
-    && (body.match(/<button[^>]*>(同步|获取)[^<]*<\/button>/g) ?? []).every(button => !button.includes('disabled'))
-    && text.includes('抓失败不会覆盖本地数据'))
-  check('0.11.0：同步区状态行列出"法定节假日上次获取：从没同步过"',
-    text.includes('法定节假日上次获取：从没同步过'))
+  const priceInputs = (body.match(/<input[^>]*aria-label="[^"]*单价"[^>]*>/g) ?? [])
+  check('概览说清"没改价"', textOf(headerOf(card)).includes('官方刊例价'), textOf(headerOf(card)))
+  check('两个内置模型 × 峰谷两档 × 三格 = 12 个单价框', priceInputs.length === 12, String(priceInputs.length))
+  check('单价格子的 value 是空的（留空＝官方价，不是 0）',
+    priceInputs.every(input => input.includes('value=""')))
+  // flash 官方价（人民币）：高峰 2 / 0.04 / 8，空闲 1 / 0.02 / 4。
+  check('占位提示就是官方刊例价（flash 高峰 2 / 0.04 / 8）',
+    ['2', '0.04', '8', '1', '0.02', '4'].every(value => body.includes(`placeholder="${value}"`)))
+  check('两个内置行都在，且没有给退役的 v4-flash 单开一行',
+    text.includes('deepseek-flash') && text.includes('deepseek-v4-pro') && !text.includes('deepseek-v4-flash'))
+  check('别名进了 title（悬停才看，不占版面）', body.includes('别名 deepseek-v4-flash'))
+  check('每行都有「恢复官方价」', (text.match(/恢复官方价/g) ?? []).length >= 2)
+  check('有「再加一个模型」', text.includes('再加一个模型') && text.includes('添加'))
 }
-
-console.log('\n7.1 「金额」卡：有覆盖价时（实填值 + 自定义行只一档）')
 {
   const card = cardOf(priced, '金额')
   const body = bodyOf(card)
+  const priceInputs = (body.match(/<input[^>]*aria-label="[^"]*单价"[^>]*>/g) ?? [])
   const text = textOf(body)
-  const inputs = body.match(/<input[^>]*>/g) ?? []
-  const priceInputs = inputs.filter(input => input.includes('单价'))
-  check('概览说清已覆盖几个模型',
-    textOf(headerOf(card)).includes('已覆盖 2 个模型的单价'), textOf(headerOf(card)))
-  // flash 高峰 miss=3、flash 空闲 out=4.5 都落在 DeepSeek 的两档里；my-relay 的 9 落在**平坦价**
-  // 那一格（0.10.0 起第三方行只渲染这一档，界面读的也是 offPeak）。
+  check('概览说清覆盖了几个模型', textOf(headerOf(card)).includes('覆盖 2 个模型'), textOf(headerOf(card)))
   check('已填的格子显示为实填值（3 / 4.5 / 9）',
-    inputs.some(input => input.includes('value="3"'))
-    && inputs.some(input => input.includes('value="4.5"'))
-    && inputs.some(input => input.includes('value="9"')),
-    priceInputs.map(input => /value="([^"]*)"/.exec(input)?.[1]).join(','))
-  check('自定义模型单开一行「平坦价」且只有 3 个格子（没有高峰列）',
-    priceInputs.length === 2 * 6 + 3
-    && (body.match(/平坦价（元 \/ 1M）/g) ?? []).length === 1
-    && body.includes('aria-label="my-relay 平坦 未缓存输入单价"')
-    && !body.includes('my-relay 高峰'))
-  check('平坦价行不给官方占位（价目表里没有它，认不出会写「未定价」）',
+    priceInputs.some(i => i.includes('value="3"'))
+    && priceInputs.some(i => i.includes('value="4.5"'))
+    && priceInputs.some(i => i.includes('value="9"')))
+  check('第三方模型只渲染「平坦」一档（2×6 + 3 = 15 格）', priceInputs.length === 15, String(priceInputs.length))
+  check('第三方行没有高峰档', body.includes('my-relay 平坦 未缓存输入单价') && !body.includes('my-relay 高峰'))
+  check('第三方行不给官方占位（认不出会写「未定价」）',
     /aria-label="my-relay 平坦 未缓存输入单价"[^>]*placeholder=""/.test(body))
-  check('那行的按钮是「删除」而不是「恢复官方价」（只有内置行才是恢复官方价）',
-    text.includes('my-relay') && text.includes('删除')
-    && (text.match(/恢复官方价/g) ?? []).length === 2)
+  check('第三方行的按钮是「删除」', text.includes('删除'))
 }
 
-console.log('\n7.2 「金额」卡：自定义节假日 + 同步过第三方价目时的概览与状态行')
+console.log('\n8. 金额栏：节假日 / 提醒 / 余额 / 同步')
 {
-  const card = cardOf(synced, '金额')
-  const body = bodyOf(card)
+  const body = bodyOf(cardOf(html.official, '金额'))
   const text = textOf(body)
-  const head = textOf(headerOf(card))
-  check('标题行概览把"自定义节假日"与"第三方价目条数"都说出来',
-    head.includes('自定义节假日 2 天') && head.includes('第三方价目 123 个模型'), head)
-  check('节假日区带出当前生效的那份（用户手填，不再是内置）',
-    text.includes('2 个日期') && text.includes('你上面填的那份（自定义')
-    && body.includes('2026-10-01'))
-  check('0.11.0：手填时也如实报告"自动获取那份有 N 个日期，现在不参与"',
+  check('节假日：一行说清生效天数与来源（默认内置 10 天）',
+    text.includes('生效 10 天') && text.includes('内置表'), text.slice(0, 120))
+  check('节假日：给出「手填」入口，且编辑框默认收起（不在正文里铺一个 96px 的文本框）',
+    text.includes('手填') && !body.includes('<textarea'))
+  check('节假日：来源行说清"内置（国务院办公厅 2026 年安排）"',
+    text.includes('来源：内置（国务院办公厅 2026 年安排）'))
+  check('节假日：自动同步关着时提示"打开后会自己取次年安排"',
+    text.includes('打开下面「自动同步」后，插件会自己取次年安排'))
+  check('峰谷提醒：提前分钟 + 进峰前 / 离峰前 / 系统通知 + 启用开关',
+    text.includes('提前') && text.includes('分钟')
+    && text.includes('进峰前') && text.includes('离峰前') && text.includes('系统通知')
+    && body.includes('aria-label="启用峰谷提醒"'))
+  check('峰谷提醒的三个时机是**互相独立**的按钮（不是互斥分段控件）',
+    (body.match(/aria-pressed="(?:true|false)"[^>]*>进峰前|aria-pressed="(?:true|false)"[^>]*>离峰前/g) ?? []).length >= 1
+    && body.includes('>进峰前</button>') && body.includes('>离峰前</button>'))
+  check('余额：一个开关 + 一个刷新按钮',
+    body.includes('aria-label="启用余额查询"') && text.includes('刷新'))
+  check('余额关着时刷新按钮是禁用的',
+    (bodyOf(cardOf(balanceOff, '金额')).match(/<button[^>]*disabled[^>]*>/g) ?? []).length >= 1)
+  check('同步：三个按钮各抓各的',
+    text.includes('同步官方价') && text.includes('同步第三方价目') && text.includes('获取法定节假日'))
+  check('同步：状态行如实列三件事的上次时间',
+    text.includes('官方价：从没同步过') && text.includes('第三方：从没同步过') && text.includes('节假日：从没同步过'))
+  check('自动同步是一个开关，并写清两个频率',
+    body.includes('aria-label="自动同步官方价与节假日"')
+    && text.includes('价格每天一次') && text.includes('节假日每 30 天复核'))
+  check('两段说明（计价口径 / 同步与美元口径）都在折叠块里',
+    body.includes('计价说明（刊例价 / 价格档 / 峰谷 / 非 DeepSeek）')
+    && body.includes('同步抓什么、美元口径')
+    && !foldedTextOf(body).includes('刊例价快照'))
+  check('说明里保留了那几条最容易被误解的事实',
+    text.includes('只是本插件显示的费用估算') && text.includes('留空＝沿用官方价')
+    && text.includes('刊例价快照：') && text.includes('发生时刻') && text.includes('未含中转加价'))
+}
+
+console.log('\n9. 金额栏：有覆盖价 / 自定义节假日 / 自动获取')
+{
+  const text = textOf(bodyOf(cardOf(synced, '金额')))
+  const head = textOf(headerOf(cardOf(synced, '金额')))
+  check('概览说出"自定义节假日"与"第三方价目条数"',
+    head.includes('自定义 2 天') && head.includes('第三方 123 个模型'), head)
+  check('手填时如实报告"自动获取那份有多少天、现在不参与"',
     text.includes('自动获取那份有 0 个日期，现在不参与'))
-  check('第三方价目同步过之后就报条数，不再写"从没同步过"',
-    text.includes('（123 个模型）') && !text.includes('第三方价目上次同步：从没同步过'))
+  check('同步过之后报条数，不再写"从没同步过"',
+    text.includes('（123 个模型）') && !text.includes('第三方：从没同步过'))
+  check('同步状态行写出已有年份（2026、2027）', text.includes('已有 2026、2027 年'))
+  check('自动同步开着时开关是 aria-checked=true',
+    /aria-checked="true"[^>]*aria-label="自动同步官方价与节假日"|aria-label="自动同步官方价与节假日"[^>]*aria-checked="true"/.test(bodyOf(cardOf(synced, '金额'))))
 }
-
-console.log('\n7.3 「金额」卡：一个"长期用下来"的非默认设置（覆盖价 + 自定义节假日 + 自动同步开着）')
 {
-  // 为什么单开一节：前面几节要么用默认值、要么只改一两个字段。真实用户是"一堆字段都被改过"，
-  // 而这正是最容易画出问题的地方（某个分支把别人的文案顶掉、或者开关状态没跟设置走）。
-  const custom = render('custom', '', {
-    'opencode-go:gpt-5.6-luna': { offPeak: { miss: 3, hit: 0.3, out: 12 } },
-    'deepseek-flash': { peak: { miss: 9, hit: 0.9, out: 27 } },
-    'my-relay': { peak: { miss: 1, hit: 0.1, out: 2 } },
-  }, {
-    panelWidth: 872,
-    panelHeight: 774,
-    panelScroll: true,
-    panelResize: false,
-    menuNative: false,
-    terminalMode: 'custom',
-    terminalBashPath: 'D:\\Git\\bin\\bash.exe',
-    headerEnabled: true,
-    headerRoutes: 'opencode\nother',
-    statsEnabled: true,
-    peakHolidays: ['2026-10-01', '2026-10-02', '2026-10-03'],
-    peakAlert: { enabled: true, aheadMinutes: 15, onPeak: true, onOffPeak: false, webNotify: false },
-    balanceEnabled: false,
-    priceAutoSync: true,
-    syncedPrices: { fetchedAt: Date.parse('2026-10-01T00:00:00Z'), eras: [] },
-  })
-  const card = cardOf(custom, '金额')
-  const body = bodyOf(card)
+  const body = bodyOf(cardOf(autoHoliday, '金额'))
   const text = textOf(body)
-  const inputs = body.match(/<input[^>]*>/g) ?? []
-  const boxes = inputs.filter(input => input.includes('type="checkbox"'))
-
-  check('卡还在、"金额"这一域各块的关键文案都在',
-    text.includes('高峰（元 / 1M）') && text.includes('法定节假日（北京日期，一行一个）')
-    && text.includes('峰谷提醒') && text.includes('余额') && text.includes('同步') && text.includes('计价说明'))
-  check('自定义节假日带出三行（当前生效 3 天、来源是手填）',
-    text.includes('3 个日期') && text.includes('你上面填的那份（自定义')
-    && body.includes('2026-10-03'))
-  check('自动同步开着时复选框是勾上的（默认那条只验了"默认关"）',
-    boxes.some(box => box.includes('aria-label="自动同步官方价与节假日"') && box.includes('checked')))
-  check('余额关着时复选框不勾 + 「刷新」按钮禁用',
-    boxes.some(box => box.includes('aria-label="启用余额查询"') && !box.includes('checked'))
-    && /<button[^>]*disabled[^>]*>刷新<\/button>/.test(body))
-  check('提前量跟着设置走（15 分钟，不是默认 5）',
-    /aria-label="提前多少分钟提醒"[^>]*value="15"/.test(body))
-  check('覆盖价写出的行出现在卡里（含 provider:model 那种键）',
-    text.includes('opencode-go:gpt-5.6-luna') && text.includes('my-relay'))
-  check('第三方覆盖价那一行是「平坦价」一档（不是峰/谷两档）',
-    text.includes('平坦价（元 / 1M）'))
-  check('内置行仍然是峰/谷两档', (body.match(/高峰（元 \/ 1M）/g) ?? []).length >= 1)
-  check('渲染文本里没有 markdown 记号（沿用浮层那条纪律）', !text.includes('**'))
+  check('自动获取时概览报"节假日自动 3 天"', textOf(headerOf(cardOf(autoHoliday, '金额'))).includes('节假日自动 3 天'))
+  check('来源行说清取到时间 + 自动那份天数 + 并集后天数',
+    text.includes('来源：自动获取') && text.includes('共 3 个日期') && text.includes('取并集后'))
+  check('自动那份不进手填框（编辑框默认收起；日期只在「看当前生效的日期」折叠里）',
+    !body.includes('<textarea') && !foldedTextOf(body).includes('2026-10-01'))
 }
 
-console.log('\n7.4 「金额」卡：自动获取到节假日之后（0.11.0）')
+console.log('\n10. 写入失败说明条')
 {
-  // 没手填、但后台自动取回了一份：概览要报"节假日自动 N 天"，生效行要说清来源与获取时间。
-  const auto = render('official', '', undefined, {
-    syncedPrices: {
-      fetchedAt: Date.parse('2026-10-01T00:00:00Z'),
-      holidaysAt: Date.parse('2026-10-02T00:00:00Z'),
-      holidays: ['2026-10-01', '2026-10-02', '2027-01-01'],
-      holidayYears: [2026, 2027],
-    },
-  })
-  const card = cardOf(auto, '金额')
-  const head = textOf(headerOf(card))
-  const text = textOf(bodyOf(card))
-  const body = bodyOf(card)
-  check('概览写出"节假日自动 3 天"（按自动那份算，不是并集后的总数）',
-    head.includes('节假日自动 3 天'), head)
-  check('没手填时概览不说"自定义节假日"', !head.includes('自定义节假日'), head)
-  check('生效行说清来源是自动获取 + 获取时间 + 自动那份有多少天',
-    text.includes('自动获取（') && text.includes('共 3 个日期'), text.slice(0, 200))
-  check('并集后的天数也写出来（内置 10 ∪ 自动 3 = 11 天）',
-    text.includes('与内置表取并集后是 11 个'), (text.match(/与内置表[^）]*）/) ?? [''])[0])
-  check('自动那份**不进**手填框（留空才代表"用自动获取的"）',
-    /<textarea[^>]*>\s*<\/textarea>/.test(body))
-  check('同步状态行写出"已有 2026、2027 年"',
-    text.includes('法定节假日上次获取：') && text.includes('（已有 2026、2027 年）'))
-  check('自动同步开关没开时仍提示"打开后插件会自己取次年安排"（提示看的是开关，不是有没有数据）',
-    text.includes('插件会自己取次年安排'))
-  const on = render('official', '', undefined, {
-    priceAutoSync: true,
-    syncedPrices: { holidaysAt: Date.parse('2026-10-02T00:00:00Z'), holidays: ['2027-01-01'] },
-  })
-  check('开关打开后这条提示消失',
-    !textOf(bodyOf(cardOf(on, '金额'))).includes('插件会自己取次年安排'))
-  check('开关打开时同步区那个复选框是勾上的',
-    (bodyOf(cardOf(on, '金额')).match(/<input[^>]*aria-label="自动同步官方价与节假日"[^>]*>/g) ?? [])
-      .some(tag => tag.includes('checked')))
+  check('正常时不渲染', !html.official.includes('设置未生效'))
+  check('有原因时渲染出来并带上原文',
+    noticed.includes('设置未生效') && noticed.includes('写入「enabled」被宿主拒绝'))
+  check('带「知道了」', noticed.includes('知道了'))
+  check('走失败态样式', noticed.includes('dsh-ux-bannerError'))
+  check('位置紧跟总开关、在所有分组之前',
+    noticed.indexOf('设置未生效') > noticed.indexOf('dsh-ux-heroName')
+    && noticed.indexOf('设置未生效') < noticed.indexOf('dsh-ux-group'))
 }
 
-console.log('\n10. 真机在 0.2.1-alpha.2 干净 profile 上发现的两个渲染瑕疵（2026-10-10）')
+console.log('\n11. 自检 / 自启动')
 {
-  const fresh = render('official')
-  const panelText = textOf(cardOf(fresh, '设置面板'))
-  check('「设置面板」概览不再出现 undefined×undefined（干净 profile 没存过尺寸）',
-    !panelText.includes('undefined'), panelText)
-  check('尺寸没存过时如实说"尺寸用官方默认"', panelText.includes('尺寸用官方默认'), panelText)
-  const sized = render('official', '', undefined, { panelWidth: 834, panelHeight: 550 })
-  check('存过尺寸时给出真实尺寸', textOf(cardOf(sized, '设置面板')).includes('834×550'),
-    textOf(cardOf(sized, '设置面板')))
-  // 0.27.0：左侧「全局面板」折叠 —— 三档形态 + 收起开关都在这张卡里。
-  const navText = textOf(cardOf(fresh, '设置面板'))
-  check('「设置面板」卡里有「全局面板」形态三档（不折叠 / 收成一条 / 只留图标）',
-    navText.includes('全局面板') && navText.includes('不折叠')
-    && navText.includes('收成一条') && navText.includes('只留图标'), navText.slice(0, 400))
-  check('0.29.1 起改成"打开时总是收起"，设置页里不再有那个记忆开关',
-    navText.includes('总是收起') && navText.includes('不记住展开')
-    && !navText.includes('现在收起'))
-  check('底部区也在这一组里，并说明"打开时总是收起"',
-    navText.includes('底部区') && navText.includes('账号与其他'), navText.slice(0, 400))
+  const doctor = cardOf(html.official, '自检')
+  check('自检：没有开关（纯只读）', !headerOf(doctor).includes('role="switch"'))
+  check('自检：有「运行自检」与"只读"字样',
+    textOf(bodyOf(doctor)).includes('运行自检') && textOf(bodyOf(doctor)).includes('只读'))
+  const auto = cardOf(html.official, '自启动')
+  check('自启动：行头有开关', headerOf(auto).includes('role="switch"'))
+  check('自启动：说清不需要管理员、以注册表为准',
+    textOf(bodyOf(auto)).includes('不需要管理员') && textOf(bodyOf(auto)).includes('登录 Windows 时自动把 DSH 拉起来'))
 }
 
-console.log('\n11. 自检卡（0.22.0）：纯只读检查，卡上没有开关')
+console.log('\n12. 渲染卫生：不出现 undefined / NaN / [object')
 {
-  const page = render('official')
-  // cardOf 返回的是"从这个卡名到下一个卡名"的切片；自检是最后一张卡，所以还要在 </section> 处截断，
-  // 否则会把后面别的区块的开关算进来（下面那条"卡上没有开关"就会假红）。
-  const cardFull = cardOf(page, '自检')
-  const card = cardFull.slice(0, cardFull.indexOf('</section>') === -1 ? undefined : cardFull.indexOf('</section>'))
-  check('「自检」卡渲染出来了', card !== '', card.slice(0, 80))
-  check('标题行有一句概览（说清它摊平了哪些东西）',
-    textOf(card).includes('把插件各处状态摊成一张表'), textOf(card).slice(0, 90))
-  check('正文里有「运行自检」按钮', card.includes('运行自检'))
-  check('卡上没有开关（纯只读检查，不该看起来能被关掉）', !card.includes('role="switch"'))
-  check('正文说清它只读、不改东西', textOf(card).includes('只读'), textOf(card).slice(0, 160))
-}
-
-
-console.log('\n12. 自启动卡（0.23.0）：开关跟着"你在哪个运行时里开"走')
-{
-  const page = render('official')
-  const cardFull = cardOf(page, '自启动')
-  const card = cardFull.slice(0, cardFull.indexOf('</section>') === -1 ? undefined : cardFull.indexOf('</section>'))
-  check('「自启动」卡渲染出来了', card !== '', card.slice(0, 80))
-  check('概览说清是"登录时自动拉起"', textOf(card).includes('登录'), textOf(card).slice(0, 80))
-  check('卡头有开关（role=switch）—— 这就是那个按钮开关', card.includes('role="switch"'))
-  check('正文有「立即试一次」', textOf(card).includes('立即试一次'))
-  check('正文说清不需要管理员、且以注册表为准',
-    textOf(card).includes('不需要管理员') && textOf(card).includes('注册表'), textOf(card).slice(0, 200))
+  for (const [mode, source] of Object.entries({ official: html.official, priced, synced, disabled })) {
+    check(`${mode}：没有 undefined / NaN / [object Object]`,
+      !textOf(source).includes('undefined') && !textOf(source).includes('NaN')
+      && !textOf(source).includes('[object'))
+  }
 }
 
 console.log(`\n${passes} passed, ${failures} failed`)

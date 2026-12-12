@@ -2,6 +2,47 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.31.0] — 2026-12-12（适配 DSH **0.3.0-rc.1**：持久终端那一行被宿主拒绝）
+
+用户升级到 0.3.0-rc.1 后要求适配。先按 `dsh-upgrade-plugin` 的路子查「谁被拒、为什么」，再只改那一处。
+
+**现象（0.3.0-rc.1 启动日志原文）**：
+
+```
+dsh: disabling profile plugin row "composer-ux-tool-terminal": Plugin @deepseek-ai/dsh-tool-terminal@0.2.1-rc.5
+  is incompatible with dsh 0.3.0-rc.1: requirements {"@deepseek-ai/dsh-agent":"0.2.1-rc.5", … }
+  Update the plugin or install a plugin version compatible with this dsh runtime.
+```
+
+于是模型拿不到那 6 个 `terminal_*` 工具；插件其余部分（设置页、快捷指令面板、侧边栏折叠、金额胶囊）在 0.3 上实测正常。
+
+**根因**：`package.json` 里 `@deepseek-ai/dsh-tool-terminal` 的区间一直是"新版本逐个放行"的写法，止于 `<0.3.0`。
+0.3 用户安装时因此被解析到 **0.2.1-rc.5**，而那个包在自身 `requirements` 里要求宿主各包都等于 0.2.1-rc.5，
+与运行中的 0.3.0-rc.1 不符 ⇒ 宿主按设计禁用这一行（**不是崩，是被拒**）。
+
+**修法（一行）**：区间追加 `|| >=0.3.0-rc.1 <0.4.0`。之后 0.3 上 pnpm/npm 自然挑 `0.3.0-rc.1`。
+
+**为什么没顺手加 `engines.dsh`**：本插件刻意在多个宿主版本上共用一份产物（设置字段与槽位都按能力探测），
+写死 `engines` 会把"其实能跑"的旧宿主角落成硬拒绝。这次的故障是**依赖区间**问题，不该用引擎区间去挡。
+
+**验证（0.3.0-rc.1 真机，`rc1test` profile = web 模板 + 指向本仓）**：
+
+| 检查 | 结果 |
+| --- | --- |
+| 启动日志 `disabling profile plugin row` 行数 | **0**（修前 5 条，全指向这一行） |
+| 设置页 → 自检 → 持久终端工具 | **✓ 已挂上；tool-terminal 0.3.0-rc.1（要求 0.3.0-rc.1，profile 里 0.3.0-rc.1）** |
+| 设置页四组九栏 | 输入 / 界面 / 费用 / 系统 + 九栏芯片全部正常 |
+| 侧边栏「账号与其他」 | 折叠属性落在 `…_footArea`（**不是**会话列表），`nav[aria-label="全局面板"]` 仍在 |
+| 快捷指令按钮 / 面板 | 仍在，插入模式与档位控件正常 |
+
+**0.3 升级指南逐条比对**：与插件相关的只有三条，逐条核过都不需要改代码 ——
+① `ui-slots / ui-primitives / ui-dockkit` 改成 `immediately` 动态插件包（**客户端半只做 `import type`，构建时已擦除**，实测 UI 正常加载）；
+② 菜单按钮与品牌标记的类名被删（本插件不依赖那几个类名）；
+③ `TerminalBackendCleanupError` 继承 `TerminalError`（本插件不构造它们）。
+
+测试：全仓 **30 套件 · 2668 条 · 0 失败**；变异守卫记录不变（211 条全咬住）。
+
+
 ## [0.30.0] — 2026-11-29（**设置页推倒重来**：从"12 张卡摞起来"改成"四组 + 行 + 说明折叠"）
 
 用户发来一张设置页截图，一句要求：「优化我的插件所有 UI，全部可以推倒重来，更简洁美观」。

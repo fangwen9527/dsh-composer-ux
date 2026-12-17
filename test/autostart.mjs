@@ -176,11 +176,17 @@ console.log('8. 平台闸门与运行时判定')
 
   // 2026-10-15 真机踩到：靠 ELECTRON_RUN_AS_NODE 判运行时，结果在带该变量的 shell 里
   // 把网页版认成桌面端，注册出一条指向 bash.exe 的启动项。判据只能是入口路径。
+  // 2026-12-17：把该变量真的置上再测 —— 以前只写在注释里，环境里碰巧没有它时
+  // "偷看环境变量"的变异（IJ）就咬不住；这样无论谁跑测试都稳定。
+  const savedRunAsNode = process.env.ELECTRON_RUN_AS_NODE
+  process.env.ELECTRON_RUN_AS_NODE = '1'
   check('桌面端入口 ⇒ desktop',
     pure.runtimeOf('C:\\app\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\index.js') === 'desktop')
   check('命令行入口 ⇒ web',
     pure.runtimeOf('D:\\DeepSeek Harness\\apps\\cli\\lib\\bin.js') === 'web')
   check('拿不到入口 ⇒ 保守当 web（桌面端一定有那个入口）', pure.runtimeOf(undefined) === 'web')
+  if (savedRunAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE
+  else process.env.ELECTRON_RUN_AS_NODE = savedRunAsNode
 
   check('读注册表用整键查询（不靠本地化报错判断值存不存在）',
     JSON.stringify(pure.listArgs()) === JSON.stringify(['query', pure.RUN_KEY]), JSON.stringify(pure.listArgs()))

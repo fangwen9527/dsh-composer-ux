@@ -31,7 +31,7 @@ const bundled = await build({
   stdin: {
     contents: "export { NAV_FOLD_API_PATH } from './src/settings-contract.ts'\n"
       + "export { sanitizeNavFold, persistableNavFold, DEFAULT_NAV_FOLD } from './src/client/nav-fold-state.ts'\n"
-      + "export { NAV_FOLD_CSS, NAV_FOLD_ATTR, NAV_FOLD_HEAD_ATTR, NAV_FOLD_ROW_ATTR, NAV_FOLD_TITLE_ATTR, NAV_FOLD_HEADER_TEXT, applyNavFold, findPanelNav, navFoldAttrOf, splitPanelRows } from './src/client/sidebar-nav.ts'\n",
+      + "export { NAV_FOLD_CSS, NAV_FOLD_ATTR, NAV_FOLD_HEAD_ATTR, NAV_FOLD_ROW_ATTR, NAV_FOLD_TITLE_ATTR, NAV_FOLD_HEADER_TEXT, applyNavFold, findPanelNav, navFoldAttrOf, splitPanelRows, restoreNavFold } from './src/client/sidebar-nav.ts'\n",
     resolveDir: process.cwd(), loader: 'ts',
   },
 })
@@ -401,6 +401,38 @@ console.log('7. 收起状态不落盘、打开时强制收起（0.29.1 用户拍
   check('改形态时才写盘，且只带形态',
     JSON.stringify(pure.persistableNavFold({ mode: 'icons', collapsed: false })) === '{"mode":"icons"}',
     JSON.stringify(pure.persistableNavFold({ mode: 'icons', collapsed: false })))
+}
+
+console.log('10. 插件关闭（组件卸载）：把宿主侧边栏还原干净（0.31.1）')
+{
+  // bar 模式：nav 被 display:none + 插入了折叠条 + 装了 style
+  const bar = makeDoc()
+  pure.applyNavFold(bar.doc, { mode: 'bar', collapsed: true }, () => {})
+  check('前置：nav 被藏起来了 + 折叠条在',
+    bar.nav.style.display === 'none'
+    && bar.sidebar.querySelector(`button[${pure.NAV_FOLD_HEAD_ATTR}]`) !== null)
+  pure.restoreNavFold(bar.doc)
+  check('❗bar 模式卸载后 nav 不再藏（面板按钮能点了）', bar.nav.style.display !== 'none')
+  check('❗折叠条摘掉（不留一个死按钮）',
+    bar.sidebar.querySelector(`button[${pure.NAV_FOLD_HEAD_ATTR}]`) === null)
+  check('nav 上的折叠属性摘干净', bar.nav.getAttribute(pure.NAV_FOLD_ATTR) === null)
+  check('样式表也摘掉', bar.doc.querySelector('style[data-ux-nav-fold-style]') === null)
+
+  // icons 模式：行标记、文字 span 的 display:none、title、style
+  const icons = makeDoc()
+  pure.applyNavFold(icons.doc, { mode: 'icons', collapsed: true }, () => {})
+  const hiddenLabels = icons.nav.querySelectorAll('button')
+    .flatMap(button => [...button.children])
+    .filter(span => span.style.display === 'none')
+  check('前置：图标模式已藏掉文字', hiddenLabels.length === 5, String(hiddenLabels.length))
+  pure.restoreNavFold(icons.doc)
+  check('❗图标模式卸载后文字 display 还原',
+    hiddenLabels.every(span => span.style.display === ''),
+    JSON.stringify(hiddenLabels.map(span => span.style.display)))
+  check('行标记全摘', icons.nav.querySelectorAll('[data-ux-nav-row]').length === 0)
+  check('title 标记全摘', icons.nav.querySelectorAll(`button[${pure.NAV_FOLD_TITLE_ATTR}]`).length === 0)
+  check('❗样式表摘掉（不会把插件关掉后的侧边栏继续压成图标）',
+    icons.doc.querySelector('style[data-ux-nav-fold-style]') === null)
 }
 
 process.exit(failures === 0 ? 0 : 1)

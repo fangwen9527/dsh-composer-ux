@@ -30,7 +30,7 @@ function check(label, condition, detail) {
 const bundled = await build({
   bundle: true, write: false, format: 'esm', platform: 'node', target: ['es2022'], logLevel: 'warning',
   stdin: {
-    contents: "export { FOOTER_FOLD_CSS, FOOTER_FOLD_ATTR, FOOTER_HEAD_ATTR, FOOTER_HEAD_INLINE_ATTR, FOOTER_HEAD_TEXT, applyFooterFold, findSidebarFooter } from './src/client/sidebar-footer.ts'\n",
+    contents: "export { FOOTER_FOLD_CSS, FOOTER_FOLD_ATTR, FOOTER_HEAD_ATTR, FOOTER_HEAD_INLINE_ATTR, FOOTER_HEAD_TEXT, applyFooterFold, findSidebarFooter, restoreFooterFold } from './src/client/sidebar-footer.ts'\n",
     resolveDir: process.cwd(), loader: 'ts',
   },
 })
@@ -357,6 +357,27 @@ console.log('8. 没有槽标记时：硬保护必须把会话列表挡在外面'
     noSlots.region.getAttribute(pure.FOOTER_FOLD_ATTR) === null
     && noSlots.scrollArea.getAttribute(pure.FOOTER_FOLD_ATTR) === null)
   check('收起的是 footArea', noSlots.footer.getAttribute(pure.FOOTER_FOLD_ATTR) === 'folded')
+}
+
+console.log('9. 插件关闭（组件卸载）：底部区 DOM 还原干净（0.31.1）')
+{
+  const { doc, footer } = makeSidebar()
+  pure.applyFooterFold(doc, { collapsed: true }, () => {})
+  check('前置：底部区 folded + 细条在',
+    footer.getAttribute(pure.FOOTER_FOLD_ATTR) === 'folded'
+    && doc.querySelector(`button[${pure.FOOTER_HEAD_ATTR}]`) !== null)
+  pure.restoreFooterFold(doc)
+  check('❗折叠属性摘掉（账号行能显示、能点了）', footer.getAttribute(pure.FOOTER_FOLD_ATTR) === null)
+  check('❗细条按钮摘掉（不留死按钮）', doc.querySelector(`button[${pure.FOOTER_HEAD_ATTR}]`) === null)
+  check('样式表摘掉', doc.querySelector('style[data-ux-footer-fold-style]') === null)
+
+  const exp = makeSidebar()
+  const accountArea = exp.footer.lastElementChild
+  pure.applyFooterFold(exp.doc, { collapsed: false }, () => {})
+  check('前置：展开态给账号块补了 position:relative', accountArea.style.position === 'relative')
+  pure.restoreFooterFold(exp.doc)
+  check('❗展开态卸载后 position 还原为空', accountArea.style.position === '', String(accountArea.style.position))
+  check('细条按钮也摘掉', exp.doc.querySelector(`button[${pure.FOOTER_HEAD_ATTR}]`) === null)
 }
 
 console.log(`\n${passes} passed, ${failures} failed`)

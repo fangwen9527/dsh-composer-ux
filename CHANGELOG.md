@@ -2,6 +2,46 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.31.1] — 2026-12-17（**回归修复**：插件关闭后「账号与其他」与面板按钮点不了）
+
+用户报：「插件关闭之后，下面的账号与其他和上面的面板按钮这些按钮就点不了了」，附截图：
+侧边栏顶部只剩竖着叠起来的「全局面板」折叠条残影（与「会话」标题重叠），底部「账号与其他」细条
+还在但点了没反应。
+
+**根因**：本插件对宿主侧边栏是**直接改 DOM** 的（`sidebar-nav.ts` 折叠面板组、`sidebar-footer.ts`
+折叠底部区、`applyTitles` 把文字 span 写成 `display:none`、并各自往 `<head>` 插一张样式表）。
+`NavFoldHost` 只是一个挂在 `shell.overlay` 上的副作用组件 —— 插件在插件管理里被关掉或热卸载时，
+React 只会跑 effect 的清理函数（当时只 `disconnect` 观察器）**不会替我们还原宿主 DOM**：
+
+- 面板组还带着 `data-ux-nav-fold='bar-collapsed'`（或 `icons`）与 `nav.style.display = 'none'`，整组藏死；
+- 我们插入的「全局面板 / 账号与其他」折叠条按钮还在，但 `onclick` 里回调的 `saveNavFold`
+  更新的是一个已经卸载组件不再监听的 store —— **死按钮**；
+- 底部区还带着 `data-ux-footer-fold='folded'`（`display:none !important`），真正的账号行被永久藏住；
+- 图标模式写进文字 span 的行内 `display:none`、`title`、样式表也都留在页面上。
+
+于是用户看到的正是截图里那副样子：折叠条残影叠在「会话」标题上，点哪个都没反应。
+
+**修法**：
+
+1. `sidebar-nav.ts` 新增 `restoreNavFold(doc)`：只按我们写上去的记号还原 —— 摘掉
+   `data-ux-nav-fold` / `data-ux-nav-row` / `data-ux-nav-title`、还原被我们改过的
+   `span.style.display`（新增记号 `data-ux-nav-label` + 原值 `data-ux-nav-label-display`）、
+   还原 `nav.style.display`（记号 `data-ux-nav-hidden`）、移除插入的折叠条与样式表。
+2. `sidebar-footer.ts` 新增 `restoreFooterFold(doc)`：摘 `data-ux-footer-fold`、移除细条与样式表、
+   还原我们给账号块补的 `position`（记号 `data-ux-footer-pos` + 原值）。
+3. `NavFoldHost` 在**卸载**时调这两个还原函数；并新增对**总开关**的监听（`slots` 注入 `live`）：
+   总开关 `enabled=false` 时同样还原宿主侧边栏，重新打开再应用。
+4. 顺带修了一个旧的还原不彻底：`applyTitles` 关掉时原来会把**没有记号**的 `display:none`
+   也清掉（可能误伤宿主自己设的行内样式）；现在只还原我们亲手改过的 span。
+
+**验证**：
+
+- `test/sidebar-nav.mjs` 新增「10. 插件关闭（组件卸载）：把宿主侧边栏还原干净」5 条：bar 模式 nav 不再藏、
+  折叠条摘掉、折叠属性摘干净、样式表摘掉；icons 模式文字 display 还原、行标记/title 全摘、样式表摘掉；
+- `test/sidebar-footer.mjs` 新增「9. 插件关闭（组件卸载）：底部区 DOM 还原干净」6 条：folded 属性摘掉、
+  细条按钮摘掉、样式表摘掉、展开态补的 position 还原为空；
+- 全仓 **30 套件 · 2675 条 · 0 失败**；`lib/client.js` / `lib/index.js` 已重建。
+
 ## [0.31.0] — 2026-12-12（适配 DSH **0.3.0-rc.1**：持久终端那一行被宿主拒绝）
 
 用户升级到 0.3.0-rc.1 后要求适配。先按 `dsh-upgrade-plugin` 的路子查「谁被拒、为什么」，再只改那一处。

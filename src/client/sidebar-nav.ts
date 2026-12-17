@@ -74,6 +74,11 @@ export const NAV_FOLD_STYLE_ATTR = 'data-ux-nav-fold-style'
 export const NAV_FOLD_TITLE_ATTR = 'data-ux-nav-title'
 /** 我们认出来的"面板行"标记（只给这些节点加样式，别人的节点永远不加）。 */
 export const NAV_FOLD_ROW_ATTR = 'data-ux-nav-row'
+/** 我们亲手把整只 nav 藏掉时留的记号（撤销时只还原自己动过的）。 */
+export const NAV_FOLD_HIDDEN_ATTR = 'data-ux-nav-hidden'
+/** 图标模式下被我们藏掉的文字 span 的记号（附原本的 display 值，撤销时原样还回去）。 */
+export const NAV_FOLD_LABEL_ATTR = 'data-ux-nav-label'
+export const NAV_FOLD_LABEL_DISPLAY_ATTR = 'data-ux-nav-label-display'
 
 /**
  * 把状态折算成贴在 `<nav>` 上的属性值。
@@ -205,6 +210,11 @@ function applyTitles(rows: readonly HTMLElement[], on: boolean): void {
       // 由 CSS 的 font-size:0（作用在整行上）负责。
       for (const span of [...button.querySelectorAll('span')] as HTMLElement[]) {
         if (span.querySelector('svg') !== null) continue
+        if (!span.hasAttribute(NAV_FOLD_LABEL_ATTR)) {
+          // 记下它原来的行内 display（空串也算），撤销时原样还回去。
+          span.setAttribute(NAV_FOLD_LABEL_DISPLAY_ATTR, span.style.display ?? '')
+          span.setAttribute(NAV_FOLD_LABEL_ATTR, '')
+        }
         span.style.display = 'none'
       }
       continue
@@ -214,7 +224,10 @@ function applyTitles(rows: readonly HTMLElement[], on: boolean): void {
       button.removeAttribute(NAV_FOLD_TITLE_ATTR)
     }
     for (const span of [...button.querySelectorAll('span')] as HTMLElement[]) {
-      if (span.style.display === 'none') span.style.display = ''
+      if (!span.hasAttribute(NAV_FOLD_LABEL_ATTR)) continue
+      span.style.display = span.getAttribute(NAV_FOLD_LABEL_DISPLAY_ATTR) ?? ''
+      span.removeAttribute(NAV_FOLD_LABEL_ATTR)
+      span.removeAttribute(NAV_FOLD_LABEL_DISPLAY_ATTR)
     }
   }
 }
@@ -339,11 +352,50 @@ export function applyNavFold(doc: Document, state: NavFoldState, onToggle: (next
   // （否则别人的按钮会跟着消失 —— 那是"不兼容"，不是折叠）。
   const hideWhole = state.mode === 'bar' && state.collapsed && foreign.length === 0
   if (hideWhole) {
-    if (nav.style.display !== 'none') nav.style.display = 'none'
-  } else if (nav.style.display === 'none') {
+    if (nav.style.display !== 'none') {
+      nav.style.display = 'none'
+      nav.setAttribute(NAV_FOLD_HIDDEN_ATTR, '')
+    }
+  } else if (nav.hasAttribute(NAV_FOLD_HIDDEN_ATTR)) {
     nav.style.display = ''
+    nav.removeAttribute(NAV_FOLD_HIDDEN_ATTR)
   }
 
   ensureHeader(doc, nav, state, onToggle)
   return true
+}
+
+/**
+ * 撤销本模块对宿主 DOM 的**全部**改动（插件被禁用 / 卸载时调）。
+ *
+ * 为什么必须有：本模块是直接改宿主 DOM 的（不是 React 渲染的），组件卸载不会替我们
+ * 还原。插件一关，留下的折叠条按钮就成了"按了没反应"的死按钮、整只面板组还藏着、
+ * 图标模式还把文字 span 的行内 display:none 留着 —— 用户看到的就是"插件关闭之后
+ * 账号与其他和面板按钮都点不了了"。
+ *
+ * 只还原自己动过的东西（每个记号都是我们写上去的），别人的节点一个字节都不碰。
+ */
+export function restoreNavFold(doc: Document): void {
+  const attr = (name: string): string => `[${name}]`
+  for (const nav of [...doc.querySelectorAll(attr(NAV_FOLD_ATTR))] as HTMLElement[]) {
+    nav.removeAttribute(NAV_FOLD_ATTR)
+  }
+  for (const nav of [...doc.querySelectorAll(attr(NAV_FOLD_HIDDEN_ATTR))] as HTMLElement[]) {
+    nav.style.display = ''
+    nav.removeAttribute(NAV_FOLD_HIDDEN_ATTR)
+  }
+  for (const row of [...doc.querySelectorAll(attr(NAV_FOLD_ROW_ATTR))] as HTMLElement[]) {
+    row.removeAttribute(NAV_FOLD_ROW_ATTR)
+  }
+  for (const span of [...doc.querySelectorAll(attr(NAV_FOLD_LABEL_ATTR))] as HTMLElement[]) {
+    span.style.display = span.getAttribute(NAV_FOLD_LABEL_DISPLAY_ATTR) ?? ''
+    span.removeAttribute(NAV_FOLD_LABEL_ATTR)
+    span.removeAttribute(NAV_FOLD_LABEL_DISPLAY_ATTR)
+  }
+  for (const button of [...doc.querySelectorAll(attr(NAV_FOLD_TITLE_ATTR))] as HTMLElement[]) {
+    button.removeAttribute('title')
+    button.removeAttribute(NAV_FOLD_TITLE_ATTR)
+  }
+  for (const head of [...doc.querySelectorAll(`button${attr(NAV_FOLD_HEAD_ATTR)}`)]) head.remove()
+  doc.querySelector(`style${attr(NAV_FOLD_STYLE_ATTR)}`)?.remove()
 }

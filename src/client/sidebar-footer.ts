@@ -53,6 +53,8 @@ export const FOOTER_HEAD_ATTR = 'data-ux-footer-fold-head'
 export const FOOTER_FOLD_STYLE_ATTR = 'data-ux-footer-fold-style'
 /** 展开态下"贴在账号行右端"的标记属性（只影响我们这颗按钮的定位）。 */
 export const FOOTER_HEAD_INLINE_ATTR = 'data-ux-footer-inline'
+/** 我们给包含块补 `position: relative` 时留的记号（值 = 原来的行内 position）。 */
+export const FOOTER_POS_ATTR = 'data-ux-footer-pos'
 /** 细条上的文字。 */
 export const FOOTER_HEAD_TEXT = '账号与其他'
 /** 账号按钮的无障碍名（两条 i18n 文案；只用来兜底找容器）。 */
@@ -195,11 +197,17 @@ function ensureHeader(
   }
   if (inline && accountArea !== null) {
     // 绝对定位需要一个已定位的包含块；只加 position，其余样式不动。
-    if (accountArea.style.position !== 'relative') accountArea.style.position = 'relative'
+    if (accountArea.style.position !== 'relative') {
+      if (!accountArea.hasAttribute(FOOTER_POS_ATTR)) {
+        accountArea.setAttribute(FOOTER_POS_ATTR, accountArea.style.position ?? '')
+      }
+      accountArea.style.position = 'relative'
+    }
     if (!head.hasAttribute(FOOTER_HEAD_INLINE_ATTR)) head.setAttribute(FOOTER_HEAD_INLINE_ATTR, '')
   } else if (head.hasAttribute(FOOTER_HEAD_INLINE_ATTR)) {
     head.removeAttribute(FOOTER_HEAD_INLINE_ATTR)
   }
+  if (!inline) restoreFooterPosition(doc)
   const open = !state.collapsed
   head.setAttribute('aria-expanded', open ? 'true' : 'false')
   head.setAttribute('title', open ? '收起账号与其他' : '展开账号与其他')
@@ -233,4 +241,29 @@ export function applyFooterFold(doc: Document, state: FooterFoldState, onToggle:
   }
   ensureHeader(doc, footer, state, onToggle)
   return true
+}
+
+/** 还原我们给包含块补的 position（只动带记号的元素）。 */
+function restoreFooterPosition(doc: Document): void {
+  for (const element of [...doc.querySelectorAll(`[${FOOTER_POS_ATTR}]`)] as HTMLElement[]) {
+    element.style.position = element.getAttribute(FOOTER_POS_ATTR) ?? ''
+    element.removeAttribute(FOOTER_POS_ATTR)
+  }
+}
+
+/**
+ * 撤销本模块对宿主 DOM 的**全部**改动（插件被禁用 / 卸载时调）。
+ *
+ * 与 `restoreNavFold` 同理：本模块直接改宿主 DOM，组件卸载不会替我们还原。
+ * 留下的 `data-ux-footer-fold='folded'` 会把整块底部区永久藏起来，旁边那颗
+ * 「账号与其他」按钮的监听还挂在一个已经不在的 React 状态上 —— 表现就是
+ * "关闭插件之后账号与其他点不了了"。
+ */
+export function restoreFooterFold(doc: Document): void {
+  for (const footer of [...doc.querySelectorAll(`[${FOOTER_FOLD_ATTR}]`)]) {
+    footer.removeAttribute(FOOTER_FOLD_ATTR)
+  }
+  for (const head of [...doc.querySelectorAll(`button[${FOOTER_HEAD_ATTR}]`)]) head.remove()
+  restoreFooterPosition(doc)
+  doc.querySelector(`style[${FOOTER_FOLD_STYLE_ATTR}]`)?.remove()
 }

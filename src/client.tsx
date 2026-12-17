@@ -704,6 +704,8 @@ export function apply(ctx: any): void {
   slots.inject('shell.overlay', () => slots.register({
     name: 'shell.overlay',
     id: 'composer-ux-nav-fold',
+    // NavFoldHost 要读总开关：关掉总开关（或插件本身被卸载）时把宿主侧边栏还原。
+    inject: () => ({ hooks: { live } }),
   }, NavFoldHost))
 
   // 「快捷指令」入口按钮：与官方「展开」按钮同排（order 89 < 展开的 90）。

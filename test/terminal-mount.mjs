@@ -409,10 +409,11 @@ check('依赖是区间（每个窗口都带 pre 比较器与独占上界，不�
 // 0.2.0-rc.2，而宿主对新运行时做了严格对齐检查（tool-terminal 的 peerDeps 是精确版本），
 // 结果那一行被禁用：`Plugin @deepseek-ai/dsh-tool-terminal@0.2.0-rc.2 is incompatible with
 // dsh 0.2.1-alpha.2`。所以每个预发布线都要单列一段窗口。
-check('依赖窗口覆盖三个已验证过的运行时（0.1.7 / 0.2.0-rc.2 / 0.2.1-alpha.2 的预发布线）',
+check('依赖窗口覆盖四个已验证过的运行时（0.1.7 / 0.2.0-rc.2 / 0.2.1-alpha.2 / 0.3.0-rc.1 的预发布线）',
   typeof range === 'string' && range.includes('>=0.1.7-rc.1 <0.1.8')
   && range.includes('>=0.2.0-rc.1 <0.2.1-alpha.0')
-  && range.includes('>=0.2.1-alpha.1 <0.3.0'),
+  && range.includes('>=0.2.1-alpha.1 <0.3.0')
+  && range.includes('>=0.3.0-rc.1 <0.4.0'),
   `实际 ${String(range)}`)
 
 check('没有在 lib 里自己实现这 6 个工具（这一档是官方包提供的）',

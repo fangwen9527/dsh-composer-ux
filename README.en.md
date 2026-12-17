@@ -23,7 +23,9 @@ opt-in through two layers of switches, and nothing here touches your conversatio
 8. **Cost capsule** — per-session cost from DeepSeek's list price, with per-model peak/off-peak prices you can
    override, **Chinese public holidays fetched automatically**, an account-balance reader, and one-click price
    sync (official page + models.dev).
-10. **One-click “restart DSH”** in the settings-page header.
+10. **One-click “restart DSH”** in the settings-page header, and — on the Windows desktop shell — a
+    **Refresh** button right beside **Restart** in the titlebar. Refresh only reloads the page (it never restarts
+    the host or interrupts a running session); both buttons are disabled while a restart is in progress.
 
 Install with `dsh plugin --profile <name> add dsh-composer-ux`, then **restart DSH** (a page refresh is not
 enough for host-side changes). The built `lib/` ships in the package **and** in this repository, so there is

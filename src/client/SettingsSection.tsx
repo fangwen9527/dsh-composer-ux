@@ -44,6 +44,7 @@ import {
 } from '../settings-contract.ts'
 import { NAV_FOLD_MODES, saveNavFold, useNavFold } from './nav-fold-store.ts'
 import { enterRestartScreen } from './restart-screen.ts'
+import { reloadCurrentPage } from './page-refresh.ts'
 import {
   bookCounts, withCategoryAdded, withCategoryMoved, withCategoryRemoved, withCategoryRenamed,
   withInsertMode, withPromptAdded, withPromptMoved, withPromptMovedToCategory, withPromptPatched,
@@ -789,7 +790,7 @@ function RestartButton({ restart }: { readonly restart: RestartController }) {
  * 重放不出可用的启动命令。于是"想让改动生效"这件事在桌面版里就没了下手处，
  * 这枚按钮补的正是这个缺口。
  *
- * 它只做一件事：`location.reload()`。不发请求、不碰宿主、**不打断正在跑的会话**。
+ * 它只做一件事：`reloadCurrentPage()`（即 `location.reload()`）。不发请求、不碰宿主、**不打断正在跑的会话**。
  */
 function RefreshButton({ busy }: { readonly busy: boolean }) {
   return (
@@ -798,7 +799,7 @@ function RefreshButton({ busy }: { readonly busy: boolean }) {
       className="dsh-ux-btnQuiet"
       disabled={busy}
       title="刷新页面：让插件客户端半的新代码（设置页 / 右键菜单 / 键位 / 快捷指令面板）生效。不重启 DSH、不打断正在跑的会话。"
-      onClick={() => { window.location.reload() }}
+      onClick={() => { reloadCurrentPage() }}
     >
       刷新
     </button>

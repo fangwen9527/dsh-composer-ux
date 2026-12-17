@@ -1488,7 +1488,7 @@ const cases = [
   {
     name: "ID 市场清单版本与包版本漂了",
     file: "dsh-plugin.json",
-    from: "\"version\": \"0.31.1\",",
+    from: "\"version\": \"0.32.0\",",
     to: "\"version\": \"0.0.0\",",
     test: "test/doctor.mjs",
     expect: "版本一致",
@@ -1771,6 +1771,32 @@ const cases = [
     to: "  if (true) {",
     test: "test/sidebar-nav.mjs",
     expect: "重复贴三次也只有一条折叠条",
+  },
+
+  // ── 0.32.0：标题栏重启旁的「刷新」按钮 ──────────────────────────────────────
+  {
+    name: "TJ 刷新按钮文字丢了（标题栏只剩一个图标或空白）",
+    file: "src/client/RestartTitlebarButton.tsx",
+    from: "<span>刷新</span>",
+    to: "<span>重新加载</span>",
+    test: "test/titlebar-actions.mjs",
+    expect: "文字为「刷新」",
+  },
+  {
+    name: "TK 正在重启时刷新按钮没禁用（会把重启进度屏刷掉）",
+    file: "src/client/RestartTitlebarButton.tsx",
+    from: "        disabled={busy}\n        onClick={onRefresh}",
+    to: "        disabled={false}\n        onClick={onRefresh}",
+    test: "test/titlebar-actions.mjs",
+    expect: "刷新按钮也禁用",
+  },
+  {
+    name: "TL 刷新只取了方法引用没真的调用 reload（点了不刷新）",
+    file: "src/client/page-refresh.ts",
+    from: "  target.location.reload()",
+    to: "  void target.location.reload",
+    test: "test/titlebar-actions.mjs",
+    expect: "只调用了一次 location.reload()",
   },
 
 ]

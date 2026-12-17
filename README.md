@@ -15,7 +15,9 @@
 > `holiday-cn`, GitHub raw + jsDelivr mirror, built-in table as offline fallback; your own date list always
 > wins), plus a **one-click "restart DSH"** button
 > in the settings-card header (market-proven self-restart: detached node helper, port-release wait,
-> hidden-console relaunch, same-origin fence, boot-id reload).
+> hidden-console relaunch, same-origin fence, boot-id reload), and — on the Windows desktop shell —
+> a **Refresh** button right beside **Restart** in the titlebar (reloads the page only; never restarts the host
+> or interrupts a running session).
 > Install with `dsh plugin --profile <name> add dsh-composer-ux` (npm) — the built `lib/`
 > ships in the package **and** in this repository, so there is **no build step and no build authorization**. License: MIT.
 
@@ -46,6 +48,7 @@ DeepSeek Harness Web 输入体验增强插件：
    - **统计行**：输入框下方那行「缓存命中 xx%」按三位小数显示（0.7.0 新增，**唯一默认开的栏**，只有一个开关；详见下节）。
    - **金额**：输入框下方一颗极简金额胶囊（本会话费用估算，按 DeepSeek 官方刊例价；点开看三分项明细）。**0.24.0 起把子代理（含孙代理）花的钱也并进来** —— 那个数字是「本会话 + 子代理」的合计。**这一栏没有卡级开关**（胶囊常驻显示），卡内是**按模型改高峰/空闲两档单价**的编辑器（0.9.1 新增；留空＝沿用官方价，可自加任意模型名；详见下节）。
    - **重启 DSH**：页头右端（GitHub 链接左边）那枚按钮，两步确认后原地重启（详见「维护：重启 DSH」）。
+   - **标题栏「刷新｜重启」**（0.32.0，仅 Windows 桌面壳）：窗口右上角原生窗口控件左侧并排两枚按钮；「刷新」在「重启」左边，只重新加载页面（让客户端代码生效，不重启宿主、不打断正在跑的会话），重启进行中会禁用。
 2. **快捷指令按钮**：输入框工具行里、「展开」按钮左侧的胶囊按钮，点开是常备提示词清单 + 「优化提示词」。
 3. **键位生效**（仅主聊天输入框）：默认值 = 现状（Enter 发送、Shift+Enter 换行、Ctrl+Enter 加速提交），改动即时生效并持久保存。
 
@@ -509,6 +512,8 @@ Windows 上 DSH 给模型的终端工具是 **PowerShell**（工具名 `pwsh`）
 
 装了新插件、改了宿主半代码（比如本插件的「默认终端」、键位 schema）之后，DSH 需要重启才会加载新代码。设置页「输入体验」卡片**抬头右端**（GitHub 链接左边）有一枚「重启 DSH」。
 
+**刷新还是重启？** 插件的**客户端半**（设置页、快捷指令面板、右键菜单、键位拦截、标题栏按钮这些界面代码）随页面 bundle 走：改完只需要重新加载页面，点设置页页头或 Windows 桌面壳窗口右上角的「**刷新**」即可，**不重启宿主、不打断正在跑的会话**。只有宿主半（默认终端、键位 schema、请求路由等）才需要「重启 DSH」。0.32.0 起窗口右上角的标题栏里也有一对「刷新｜重启」：刷新在重启左边，重启仍在最右贴原生窗口控件；重启确认后进入等待时两枚按钮都会禁用，免得把重启进度屏刷掉。
+
 机制照搬插件市场 [dsh-market](https://github.com/dsh-market/dsh-market)（它的 `src/restart.ts` 里挂着一串 issue 号，每条都是"重启按钮按下去没用"的具体死法）：
 
 1. **两步确认**：点按钮先问宿主半"会怎么重启、当前有几个会话在跑"，确认条出现在抬头正下方，点「确认重启」才真重启 —— 重启会打断正在跑的会话（包括正在生成的那一轮）。
@@ -684,9 +689,9 @@ node build.mjs                    # 产出 lib/index.js + lib/client.js
                                   #   ⚠️ 宿主半会**内联** schemastery / cosmokit：
                                   #   优先用 DSH 检出里的 vendor 副本，检出不在时退到 node_modules
                                   #   里同版本的 npm 包（两者逐字节相同）——CI 上走的就是退路
-npm test                          # 30 个套件；当前 2675 passed, 0 failed（2026-10-28 实测；CI 三平台同样全绿）
+npm test                          # 31 个套件；当前 2702 passed, 0 failed（2026-12-18 实测）
                                   #   走 scripts/run-tests.mjs：顺带把"多少套件/多少条"记进 test/.last-run.json
-npm run test:mutations            # 手动跑：变异测试，证明那套护栏真的在咬人（211 条，须单独跑）
+npm run test:mutations            # 手动跑：变异测试，证明那套护栏真的在咬人（214 条，须单独跑）
                                   #   同样记录结果，供下面的文档门禁核对
 npm run gates                     # 发版门禁三条一起跑：tag 指向 / 包内容 / 文档数字
 npm run check:tag                 #   ① tag 名里的版本 == 该 tag 所指提交里的 package.json 版本
@@ -788,7 +793,7 @@ dsh: disabling profile plugin row "composer-ux-tool-terminal":
 
 ```sh
 node scripts/dsh-shape-check.mjs "D:/DeepSeek Harness"   # 形状核对：服务名 / 返回字段 / 槽位契约 / 事件 / 依赖范围
-npm test && npm run gates                                # 本仓 30 个套件 + 门禁
+npm test && npm run gates                                # 本仓 31 个套件 + 门禁
 ```
 
 形状核对覆盖七块：会话与用量（`sessions` / `sessionQuery`）、设置服务两代读法（`describe` / `mutate` +

@@ -53,6 +53,8 @@ export const FOOTER_HEAD_ATTR = 'data-ux-footer-fold-head'
 export const FOOTER_FOLD_STYLE_ATTR = 'data-ux-footer-fold-style'
 /** 展开态下"贴在账号行右端"的标记属性（只影响我们这颗按钮的定位）。 */
 export const FOOTER_HEAD_INLINE_ATTR = 'data-ux-footer-inline'
+/** 找不到宿主行、只能退回绝对定位叠在账号块右端时留的记号（0.32.1 之前的做法）。 */
+export const FOOTER_HEAD_OVERLAY_ATTR = 'data-ux-footer-overlay'
 /** 我们给包含块补 `position: relative` 时留的记号（值 = 原来的行内 position）。 */
 export const FOOTER_POS_ATTR = 'data-ux-footer-pos'
 /** 细条上的文字。 */
@@ -90,15 +92,22 @@ export const FOOTER_FOLD_CSS = `
   cursor: pointer;
 }
 [${FOOTER_HEAD_ATTR}]:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
-/* 展开态：贴在账号那一行的右端，不占布局高度（绝对定位在账号块里）。 */
+/* 展开态：和宿主自己的账号/更新按钮同在一条 flex 行里，作为普通 flex 子项排在最右的
+   宿主状态控件之前（自动让位，不叠在别人身上）。 */
 [${FOOTER_HEAD_ATTR}][${FOOTER_HEAD_INLINE_ATTR}] {
+  flex: none;
+  width: auto;
+  max-width: none;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+/* 兜底：宿主结构认不出那条 flex 行（或拿不到账号按钮）时，才退回旧版绝对定位。 */
+[${FOOTER_HEAD_ATTR}][${FOOTER_HEAD_INLINE_ATTR}][${FOOTER_HEAD_OVERLAY_ATTR}] {
   position: absolute;
   right: 6px;
   top: 50%;
   transform: translateY(-50%);
-  width: auto;
   max-width: 55%;
-  padding: 2px 6px;
   z-index: 1;
 }
 [${FOOTER_HEAD_ATTR}]:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
@@ -171,6 +180,62 @@ function ensureStyle(doc: Document): void {
   if (tag.textContent !== FOOTER_FOLD_CSS) tag.textContent = FOOTER_FOLD_CSS
 }
 
+/** 在账号那一块里找真正的账号菜单按钮（拿不到就返回 null，走旧版兜底）。 */
+function findAccountButton(accountArea: HTMLElement): HTMLElement | null {
+  for (const label of ACCOUNT_LABELS) {
+    const hit = accountArea.querySelector(`button[aria-label="${label}"]`) as HTMLElement | null
+    if (hit !== null) return hit
+  }
+  return null
+}
+
+/**
+ * 找到账号按钮所在的那条横向 flex 行，以及行里包住账号按钮的那个直接子项。
+ *
+ * 宿主 0.3.0-rc.4 的底部账号区（链上每层都是 React/slot 渲染的，不认 CSS Module 哈希）：
+ *   settingsArea > div[data-slot="sidebar.settings"] (display:contents)
+ *     > div.triggerRow (display:flex; align-items:center; gap:8px)
+ *       > div[data-slot="settings.launcher"] (display:contents) > div.root > button[aria-label="账号菜单"]
+ *       > button (DesktopUpdateIndicator: 「安装并重启」或进度)
+ *   slot 的锚点 div 是 display:contents（不产生盒子），所以不能把它们当成横向行本身；
+ *   真正的行是包住账号按钮的那个直接子项 triggerRow。
+ *
+ * @returns `{ row, anchor }`：row 是 flex 行，anchor 是行里包住账号按钮的直接子项；
+ *          认不出来返回 null（调用方退回旧版绝对定位）。
+ */
+function findInlineRow(accountArea: HTMLElement, accountButton: HTMLElement): { row: HTMLElement; anchor: HTMLElement } | null {
+  // 真机 settingsArea 里面还有一层 slot 锚点（data-slot="sidebar.settings"）；
+  // 老结构/测试桩可能把 settingsArea 自己当锚点，所以按"哪一层直接装着账号按钮"来选。
+  let scope: HTMLElement = accountArea
+  for (const child of [...accountArea.children] as HTMLElement[]) {
+    if (child.hasAttribute('data-slot') && child.contains(accountButton)) {
+      scope = child
+      break
+    }
+  }
+  const view = accountArea.ownerDocument?.defaultView ?? null
+  for (const child of [...scope.children] as HTMLElement[]) {
+    if (child === accountButton || !child.contains(accountButton)) continue
+    // 真浏览器里确认它确实是横向 flex 容器（宿主 triggerRow 的布局）；拿不到计算样式
+    //（最小 DOM 测试桩）时按结构认。万一宿主把它改成竖排/块级，就退回旧版兜底。
+    if (typeof view?.getComputedStyle === 'function') {
+      const display = view.getComputedStyle(child).display
+      if (display !== 'flex' && display !== 'inline-flex') continue
+    }
+    return { row: child, anchor: directChildContaining(child, accountButton) }
+  }
+  return null
+}
+
+/** 从 row 往下找直接子项里包住账号按钮的那一个（嵌套 slot 锚点被 when contains 跨过）。 */
+function directChildContaining(row: HTMLElement, node: HTMLElement): HTMLElement {
+  let current: HTMLElement = node
+  while (current.parentElement !== null && current.parentElement !== row) {
+    current = current.parentElement
+  }
+  return current.parentElement === row ? current : node
+}
+
 /** 造/更新那条「账号与用量」细条（放在底部容器前面）。 */
 function ensureHeader(
   doc: Document,
@@ -185,29 +250,50 @@ function ensureHeader(
     head.setAttribute(FOOTER_HEAD_ATTR, '')
   }
 
-  // 展开时贴在"账号那一块"的右端（不占布局高度）；收起时是底部容器前面那一整条。
+  // 展开时坐进宿主的账号/状态行（普通 flex 子项，自动让位）；收起时是底部容器前面那一整条。
   // 账号块 = 底部容器的最后一个子节点（宿主结构：footerActions + settingsArea）。
   const accountArea = footer.lastElementChild as HTMLElement | null
   const inline = !state.collapsed && accountArea !== null
-  const parent = inline ? accountArea : footer.parentElement
-  if (parent !== null && head.parentElement !== parent) {
-    // 收起态要保持在底部容器**前面**（原来那一整条的位置）；展开态塞进账号块里。
-    if (inline) parent.appendChild(head)
-    else parent.insertBefore(head, footer)
+  const accountButton = inline && accountArea !== null ? findAccountButton(accountArea) : null
+  const slot = inline && accountArea !== null && accountButton !== null
+    ? findInlineRow(accountArea, accountButton)
+    : null
+  const parent = inline ? (slot?.row ?? accountArea) : footer.parentElement
+  if (parent !== null) {
+    if (slot !== null) {
+      // 紧跟账号菜单按钮之后插入：宿主的状态/更新控件仍排在更右边（宿主行本来就有 gap）。
+      // 若 React 后来把新控件插到我们前面，重新贴回账号块后面；幂等（位置没变不动 DOM）。
+      const anchorNext = slot.anchor.nextElementSibling as HTMLElement | null
+      if (head.parentElement !== slot.row || head.previousElementSibling !== slot.anchor) {
+        slot.row.insertBefore(head, anchorNext === head ? head : anchorNext)
+      }
+    } else if (head.parentElement !== parent) {
+      // 收起态保持在底部容器前面；认不出宿主行时退回旧版：绝对定位放进账号块。
+      if (inline) parent.appendChild(head)
+      else parent.insertBefore(head, footer)
+    }
   }
-  if (inline && accountArea !== null) {
-    // 绝对定位需要一个已定位的包含块；只加 position，其余样式不动。
+  if (inline && slot !== null) {
+    // 正常路径：机身就是 flex 行里的普通子项，不需要绝对定位。
+    head.setAttribute(FOOTER_HEAD_INLINE_ATTR, '')
+    head.removeAttribute(FOOTER_HEAD_OVERLAY_ATTR)
+    restoreFooterPosition(doc)
+  } else if (inline && accountArea !== null) {
+    // 兜底路径（旧宿主/认不出行）：绝对定位在账号块右端，需要已定位的包含块。
+    // 只加 position，其余样式不动。
     if (accountArea.style.position !== 'relative') {
       if (!accountArea.hasAttribute(FOOTER_POS_ATTR)) {
         accountArea.setAttribute(FOOTER_POS_ATTR, accountArea.style.position ?? '')
       }
       accountArea.style.position = 'relative'
     }
-    if (!head.hasAttribute(FOOTER_HEAD_INLINE_ATTR)) head.setAttribute(FOOTER_HEAD_INLINE_ATTR, '')
-  } else if (head.hasAttribute(FOOTER_HEAD_INLINE_ATTR)) {
-    head.removeAttribute(FOOTER_HEAD_INLINE_ATTR)
+    head.setAttribute(FOOTER_HEAD_INLINE_ATTR, '')
+    head.setAttribute(FOOTER_HEAD_OVERLAY_ATTR, '')
+  } else {
+    if (head.hasAttribute(FOOTER_HEAD_INLINE_ATTR)) head.removeAttribute(FOOTER_HEAD_INLINE_ATTR)
+    if (head.hasAttribute(FOOTER_HEAD_OVERLAY_ATTR)) head.removeAttribute(FOOTER_HEAD_OVERLAY_ATTR)
+    if (!inline) restoreFooterPosition(doc)
   }
-  if (!inline) restoreFooterPosition(doc)
   const open = !state.collapsed
   head.setAttribute('aria-expanded', open ? 'true' : 'false')
   head.setAttribute('title', open ? '收起账号与其他' : '展开账号与其他')

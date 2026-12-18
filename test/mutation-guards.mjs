@@ -1488,7 +1488,7 @@ const cases = [
   {
     name: "ID 市场清单版本与包版本漂了",
     file: "dsh-plugin.json",
-    from: "\"version\": \"0.32.0\",",
+    from: "\"version\": \"0.32.1\",",
     to: "\"version\": \"0.0.0\",",
     test: "test/doctor.mjs",
     expect: "版本一致",
@@ -1797,6 +1797,16 @@ const cases = [
     to: "  void target.location.reload",
     test: "test/titlebar-actions.mjs",
     expect: "只调用了一次 location.reload()",
+  },
+
+  // ── 0.32.1：侧栏展开态与宿主「安装并重启」同一排自动让位 ────────────────────
+  {
+    name: "GA 展开态又退回旧版绝对定位（重新压住宿主「安装并重启」按钮）",
+    file: "src/client/sidebar-footer.ts",
+    from: "    ? findInlineRow(accountArea, accountButton)\n    : null",
+    to: "    ? null\n    : null",
+    test: "test/sidebar-footer.mjs",
+    expect: "展开态细条插进宿主那条横向行",
   },
 
 ]

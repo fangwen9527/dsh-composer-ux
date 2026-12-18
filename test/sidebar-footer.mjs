@@ -30,7 +30,7 @@ function check(label, condition, detail) {
 const bundled = await build({
   bundle: true, write: false, format: 'esm', platform: 'node', target: ['es2022'], logLevel: 'warning',
   stdin: {
-    contents: "export { FOOTER_FOLD_CSS, FOOTER_FOLD_ATTR, FOOTER_HEAD_ATTR, FOOTER_HEAD_INLINE_ATTR, FOOTER_HEAD_TEXT, applyFooterFold, findSidebarFooter, restoreFooterFold } from './src/client/sidebar-footer.ts'\n",
+    contents: "export { FOOTER_FOLD_CSS, FOOTER_FOLD_ATTR, FOOTER_HEAD_ATTR, FOOTER_HEAD_INLINE_ATTR, FOOTER_HEAD_OVERLAY_ATTR, FOOTER_HEAD_TEXT, applyFooterFold, findSidebarFooter, restoreFooterFold } from './src/client/sidebar-footer.ts'\n",
     resolveDir: process.cwd(), loader: 'ts',
   },
 })
@@ -74,6 +74,16 @@ class StubElement {
     this.parentElement = null
   }
   get lastElementChild() { return this.children.length === 0 ? null : this.children[this.children.length - 1] }
+  get nextElementSibling() {
+    const siblings = this.parentElement?.children ?? []
+    const at = siblings.indexOf(this)
+    return at >= 0 && at + 1 < siblings.length ? siblings[at + 1] : null
+  }
+  get previousElementSibling() {
+    const siblings = this.parentElement?.children ?? []
+    const at = siblings.indexOf(this)
+    return at > 0 ? siblings[at - 1] : null
+  }
   contains(node) {
     if (node === this) return true
     for (const child of this.children) if (child.contains(node)) return true
@@ -120,7 +130,7 @@ class StubElement {
  * 搭一棵"像宿主的"侧边栏：
  * root → [nav(面板行…), regionArea, footer(footerActions(用量卡片) + settingsArea(账号按钮))]
  */
-function makeSidebar({ withAccount = true, rc3 = false, slots = true } = {}) {
+function makeSidebar({ withAccount = true, rc3 = false, slots = true, modern = false, withUpdate = false } = {}) {
   const html = new StubElement('html')
   const head = new StubElement('head')
   const body = new StubElement('body')
@@ -171,21 +181,51 @@ function makeSidebar({ withAccount = true, rc3 = false, slots = true } = {}) {
   actions.appendChild(card)
   footer.appendChild(actions)
 
-  const settings = new StubElement('div')
-  if (withAccount) {
-    const account = new StubElement('button')
-    account.setAttribute('aria-label', '账号菜单')
-    account.textContent = '方文'
-    settings.appendChild(account)
+  let settings = new StubElement('div')
+  let account, accountRoot, launcherSlot, updateButton, triggerRow, settingsSlot
+  if (modern) {
+    // 0.3.0-rc.4 真实结构（见 dsh-client-ui-sidebar / ui-settings-general / ui-settings-account / ui-renderer）：
+    // settingsArea > [data-slot=sidebar.settings](contents)
+    //   > triggerRow(flex) > [data-slot=settings.launcher](contents) > div.root > 账号按钮
+    //                     > DesktopUpdateIndicator button（「安装并重启」等）
+    settingsSlot = new StubElement('div')
+    if (slots) settingsSlot.setAttribute('data-slot', 'sidebar.settings')
+    triggerRow = new StubElement('div')
+    launcherSlot = new StubElement('div')
+    if (slots) launcherSlot.setAttribute('data-slot', 'settings.launcher')
+    accountRoot = new StubElement('div')
+    if (withAccount) {
+      account = new StubElement('button')
+      account.setAttribute('aria-label', '账号菜单')
+      account.setAttribute('aria-haspopup', 'menu')
+      account.textContent = '方文'
+      accountRoot.appendChild(account)
+    }
+    launcherSlot.appendChild(accountRoot)
+    triggerRow.appendChild(launcherSlot)
+    if (withUpdate) {
+      updateButton = new StubElement('button')
+      updateButton.setAttribute('aria-label', '更新并重启')
+      updateButton.textContent = '更新并重启'
+      triggerRow.appendChild(updateButton)
+    }
+    settingsSlot.appendChild(triggerRow)
+    settings.appendChild(settingsSlot)
+  } else {
+    if (withAccount) {
+      const accountButton = new StubElement('button')
+      accountButton.setAttribute('aria-label', '账号菜单')
+      accountButton.textContent = '方文'
+      settings.appendChild(accountButton)
+    }
+    // 老结构：slot 锚点标记直接落在底部两个子 div 上。
+    if (slots) {
+      actions.setAttribute('data-slot', 'sidebar.footer.action')
+      settings.setAttribute('data-slot', 'sidebar.settings')
+      workspaces.setAttribute('data-slot', 'sidebar.workspaces')
+    }
   }
   footer.appendChild(settings)
-  // 两个槽的标记（rc.3 真机上就在 footArea 的两个子 div 里）。
-  // slots: false 用来模拟"没有槽标记的宿主"——这时只能靠位置兜底 + 硬保护。
-  if (slots) {
-    actions.setAttribute('data-slot', 'sidebar.footer.action')
-    settings.setAttribute('data-slot', 'sidebar.settings')
-    workspaces.setAttribute('data-slot', 'sidebar.workspaces')
-  }
   root.appendChild(footer)
 
   const doc = {
@@ -195,7 +235,10 @@ function makeSidebar({ withAccount = true, rc3 = false, slots = true } = {}) {
     querySelector: selector => html.querySelector(selector),
     querySelectorAll: selector => html.querySelectorAll(selector),
   }
-  return { doc, root, nav, footer, card, cardButton, region, workspaces, scrollArea, scrollRegion }
+  return {
+    doc, root, nav, footer, card, cardButton, region, workspaces, scrollArea, scrollRegion,
+    settings, account, accountRoot, launcherSlot, updateButton, triggerRow, settingsSlot,
+  }
 }
 
 console.log('1. 找得到底部区（结构定位，不认哈希类名）')
@@ -378,6 +421,66 @@ console.log('9. 插件关闭（组件卸载）：底部区 DOM 还原干净（0.
   pure.restoreFooterFold(exp.doc)
   check('❗展开态卸载后 position 还原为空', accountArea.style.position === '', String(accountArea.style.position))
   check('细条按钮也摘掉', exp.doc.querySelector(`button[${pure.FOOTER_HEAD_ATTR}]`) === null)
+}
+
+console.log('10. 展开态与宿主「更新并重启」同行自动错开（0.32.1 回归：之前绝对定位叠在它上面）')
+{
+  // 0.3.0-rc.4 起官方 DesktopUpdateIndicator 坐在账号行右侧；本插件旧版直接把
+  // 「账号与其他」absolutely 贴在账号块右端 right:6px，正好盖住宿主的蓝框更新按钮。
+  const m = makeSidebar({ rc3: true, modern: true, withUpdate: true })
+  check('前置：现代宿主行里账号按钮与更新按钮都在',
+    m.triggerRow.contains(m.account) && m.triggerRow.contains(m.updateButton) && m.updateButton !== undefined,
+    JSON.stringify(m.triggerRow.children.map(child => child.tagName)))
+  pure.applyFooterFold(m.doc, { collapsed: false }, () => {})
+  const head = m.doc.querySelector(`button[${pure.FOOTER_HEAD_ATTR}]`)
+  const row = m.triggerRow
+  const order = row.children.indexOf(head)
+  check('❗展开态细条插进宿主那条横向行（不是绝对定位压在账号块上）',
+    head.parentElement === row, head.parentElement?.tagName)
+  check('❗细条紧跟在账号启动器之后、在「更新并重启」之前（同一排顺序排开）',
+    order === row.children.indexOf(m.launcherSlot) + 1
+    && row.children.indexOf(m.updateButton) === order + 1,
+    JSON.stringify(row.children.map(child => child === head ? 'HEAD' : child === m.launcherSlot ? 'LAUNCHER' : child === m.updateButton ? 'UPDATE' : child.tagName)))
+  check('❗细条没有 overlay 标记（走 flex 自动让位，不是旧版绝对定位）',
+    head.hasAttribute(pure.FOOTER_HEAD_INLINE_ATTR)
+    && !head.hasAttribute(pure.FOOTER_HEAD_OVERLAY_ATTR))
+  check('❗没有把账号块改成定位包含块（不动宿主自己的布局）',
+    (m.settings.style.position ?? '') === '' && m.updateButton.parentElement === row)
+  check('❗样式里 inline 走 flex:none/width:auto/nowrap；只有 overlay 兜底才 absolute',
+    pure.FOOTER_FOLD_CSS.includes("flex: none;")
+    && pure.FOOTER_FOLD_CSS.includes(`[${pure.FOOTER_HEAD_INLINE_ATTR}] {\n  flex: none;\n  width: auto;`)
+    && pure.FOOTER_FOLD_CSS.includes(`[${pure.FOOTER_HEAD_OVERLAY_ATTR}] {\n  position: absolute;`))
+
+  // 宿主更新控件状态多变：文字从「发现新版本」变成下载百分比、或连接指示器临时出现 →
+  // React 会把新控件插进/追加到行里。只要都还在同一 flex 行，就天然不会重叠。
+  const late = new StubElement('button')
+  late.setAttribute('aria-label', '下载进度')
+  row.appendChild(late)
+  pure.applyFooterFold(m.doc, { collapsed: false }, () => {})
+  check('宿主后来追加状态按钮：细条仍在行里、所有控件仍是各自独立子项',
+    head.parentElement === row
+    && new Set([m.launcherSlot, head, m.updateButton, late]).size === 4
+    && row.children.filter(child => child.parentElement === row).length === row.children.length,
+    JSON.stringify(row.children.map(child => child === head ? 'HEAD' : child === m.launcherSlot ? 'LAUNCHER' : child === m.updateButton ? 'UPDATE' : child === late ? 'LATE' : child.tagName)))
+  check('❗再次应用幂等：细条不会重复，仍紧贴账号启动器后面',
+    m.doc.querySelectorAll(`button[${pure.FOOTER_HEAD_ATTR}]`).length === 1
+    && row.children.indexOf(head) === row.children.indexOf(m.launcherSlot) + 1)
+
+  // 收起：回到 footArea 前面的整条，现代行的子节点只剩下宿主自己的控件。
+  pure.applyFooterFold(m.doc, { collapsed: true }, () => {})
+  check('再收起：细条回到底部容器前面，inline/overlay 标记都摘掉，宿主行没被改动',
+    head.parentElement === m.footer.parentElement
+    && !head.hasAttribute(pure.FOOTER_HEAD_INLINE_ATTR)
+    && !head.hasAttribute(pure.FOOTER_HEAD_OVERLAY_ATTR)
+    && !row.contains(head)
+    && row.contains(m.launcherSlot) && row.contains(m.updateButton) && row.contains(late))
+
+  // 卸载：现代结构展开态删细条即可，不能残留任何位置属性。
+  pure.applyFooterFold(m.doc, { collapsed: false }, () => {})
+  pure.restoreFooterFold(m.doc)
+  check('现代结构卸载：细条摘掉，账号行与更新按钮原样都在',
+    m.doc.querySelector(`button[${pure.FOOTER_HEAD_ATTR}]`) === null
+    && row.contains(m.account) && row.contains(m.updateButton) && (m.settings.style.position ?? '') === '')
 }
 
 console.log(`\n${passes} passed, ${failures} failed`)

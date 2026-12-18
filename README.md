@@ -148,7 +148,12 @@ dsh plugin --profile web add <你克隆或解压出来的目录>
 做法是**整块藏/显**：只在最外层容器挂一个属性，**不碰里面任何一个节点** —— 所以别的插件往这个插槽里
 放什么都不会被我们改坏（用量卡片就是 `@kenz1117/dsh-ui-usage-billing` 放在 `sidebar.footer.action` 里的）。
 容器靠结构定位：nav 的父节点是侧边栏根，根的最后一个子节点就是底部区；找不到 nav 时从账号按钮往上退两层。
-这条有 18 条测试盯着（`test/sidebar-footer.mjs`）。
+
+**展开态不和宿主新按钮叠在一起（0.32.1）**：DSH 0.3.0-rc.4 在账号行 `triggerRow`（flex）右端加了官方更新提示
+（有大版本可装时显示蓝色「安装并重启」/下载进度）。插件展开后的「账号与其他」不再绝对定位盖在账号块右端，
+而是插进同一条 flex 行、紧跟账号启动器并排在宿主更新控件之前，作为普通 flex 子项按内容宽度自动错开；
+更新文案变长或宿主临时多出状态控件时，账号区自动让宽，两枚入口仍各占自己的位置、互不覆盖。
+只有认不出宿主行时才退回旧的绝对定位兜底。这条有 **55 条**测试盯着（`test/sidebar-footer.mjs`，含现代宿主行 10 条回归）。
 
 ## 快捷指令与提示词优化
 
@@ -689,9 +694,9 @@ node build.mjs                    # 产出 lib/index.js + lib/client.js
                                   #   ⚠️ 宿主半会**内联** schemastery / cosmokit：
                                   #   优先用 DSH 检出里的 vendor 副本，检出不在时退到 node_modules
                                   #   里同版本的 npm 包（两者逐字节相同）——CI 上走的就是退路
-npm test                          # 31 个套件；当前 2702 passed, 0 failed（2026-12-18 实测）
+npm test                          # 31 个套件；当前 2712 passed, 0 failed（2026-12-18 实测）
                                   #   走 scripts/run-tests.mjs：顺带把"多少套件/多少条"记进 test/.last-run.json
-npm run test:mutations            # 手动跑：变异测试，证明那套护栏真的在咬人（214 条，须单独跑）
+npm run test:mutations            # 手动跑：变异测试，证明那套护栏真的在咬人（215 条，须单独跑）
                                   #   同样记录结果，供下面的文档门禁核对
 npm run gates                     # 发版门禁三条一起跑：tag 指向 / 包内容 / 文档数字
 npm run check:tag                 #   ① tag 名里的版本 == 该 tag 所指提交里的 package.json 版本

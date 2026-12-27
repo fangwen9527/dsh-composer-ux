@@ -2,6 +2,22 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.33.0] — 2026-12-27（适配 DSH 0.4.0-rc.1：持久终端依赖、后台任务与统计行）
+
+用户要求把插件适配到当前最新桌面运行时并随后发版。实际运行版本为 **DSH 0.4.0-rc.1**（`app.asar` 与运行中的 `@deepseek-ai/dsh-*` 均为该版）；按官方 upgrade-guide 从 `0.3.0-rc.4` 查到 `0.4.0-rc.1`（含 `0.4.0-alpha.1/2/3` 的破坏性变更），并对源码、真实 profile 和真实模型调用逐项核对。共发现并修复 **3 个真实兼容问题**：
+
+- **持久终端依赖装错版，导致六个 `terminal_*` 被宿主禁用**：旧区间止于 `<0.4.0`，全新 profile 的 pnpm 解析到 `@deepseek-ai/dsh-tool-terminal@0.3.0-rc.5`；启动日志明确 `disabling profile plugin row "composer-ux-tool-terminal"`（其 8 个 peer 精确要求 rc.5，而运行时是 0.4.0-rc.1）。同时发现把 0.3 与 0.4 窗口用 `||` 拼在一起，pnpm 11.28.5 仍会选 rc.5；故 0.33.0 的 `dependencies` 只保留 `>=0.4.0-rc.1 <0.5.0`，空 profile 重新 `pnpm install` 实测解析为 `0.4.0-rc.1`，启动零兼容告警，六个工具全部挂上。更早的 DSH 运行时继续使用对应的旧版插件。
+- **默认终端的后台 `bash` 仍用旧 Job 接口**：DSH 0.4 的 `JobSpec.owner` 要 **SessionId 字符串**，旧代码却传了 Agent 对象。真实模型调用返回 `Error: session "[object Object]" has no live agent (background job owner must be live)`；即使绕过 owner，旧 `hooks.readOutput` 也不再被 0.4 注册表消费，`job_output` 读不到输出。修法（`src/terminal/tool.ts`）：传 `exec.agent.session.header.id`；补 `toolCall { callId, rootCallId }`；用 stdout/stderr 两条 `JobOutputSource.read(fromByte)` 供注册表拉取（不占模型游标、保留 spillPath），`done` 返回带 `exitCode` 的 `JobOutcome`，删除旧 `readOutput` 钩子。
+- **统计行在 rc.1 的拆分 DOM 上静默失效**：旧版 `StatsPills` 有 `[data-composer-stats]` 根；0.4.0-rc.1 拆成相互独立的 `[data-composer-stat="activity"]` 与 `[data-composer-stat="usage"]` 兄弟胶囊，旧选择器再也找不到节点，缓存命中率停在官方整数。修法（`src/client/stats-line.ts`、`StatsLineEntry.tsx`）：选择器同时识别旧根与 rc.1 的 usage 胶囊，扫描宿主时用 `querySelectorAll` 只改命中的统计根；可见文本、`aria-label`、还原整数档继续同一套逻辑，同排 activity、上下文环、统计弹窗与其他 composer 都不动。
+- `test/terminal-policy.mjs` 后台测试改为按 0.4 契约验证（owner 类型、toolCall、pull source 偏移量、不含旧 readOutput、退出码）；`test/stats-dom.mjs` 新增 10 条 rc.1 拆分 DOM 回归（27 条）；`test/terminal-mount.mjs` 固定依赖必须只含 0.4 窗口。变异测试更新 AU/AV/BF、版本锚点，并新增 **GC/GD/GE** 三条咬住统计选择器与 Job owner/输出源。
+
+**验证（2026-12-27）**：`tsc --noEmit` 通过；全仓 **31 个套件 · 2726 条 · 0 失败**；变异 **218 条 · 全部咬住**（`dirty=0`）；`check:pack` / `check:docs` 通过。真实 DSH 0.4.0-rc.1 隔离 profile（`base + web-app + dsh-composer-ux@0.33.0`）：
+
+- 模型工具表一次性 shell 只有 `bash`（不存在 `pwsh`）；`terminal_open/read/send/signal/close/list` 六个全部存在。前台 `bash` 返回 `FG_RC1_OK`、`MSYSTEM=MINGW64`、`BASH_VERSION=5.2.37(1)-release`。
+- 同一轮后台 `bash` 返回 job id；`job_output` 第一次读到 `BG_RC1_START`（`status: running`），等待后读到 `BG_RC1_DONE`（`status: completed, exit code: 0`），侧边栏后台任务列表也显示该任务。
+- 统计行真机显示 `119K tok·缓存命中 79.892%`（`aria-label` 同步），金额胶囊显示 `¥0.0317`；设置页九栏、快捷指令面板与插入、侧边栏展开/收纳均正常，页面零未捕获错误。
+- **保留的边界**：真实模型调用在完全权限模式下完成；受限沙箱、审批、超时仍由单元测试覆盖。旧运行时（≤0.3）未在 0.33.0 上重新做端到端验证，不把它计入本版支持承诺。
+
 ## [0.32.1] — 2026-12-18（修复展开态「账号与其他」叠住宿主新按钮「安装并重启」）
 
 用户 2026-12-18 截图：「账号与其他和 dsh 的 更新与 重启按钮重叠」，并选定

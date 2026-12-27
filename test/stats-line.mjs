@@ -304,7 +304,7 @@ console.log('8. 开关合成（总闸 + 栏开关）与定位常量')
   check('脏数据（字符串）回落到默认开',
     pure.sanitizeSettings({ statsEnabled: 'no' }).statsEnabled === true)
   check('定位走官方属性而不是 CSS Modules 类名',
-    pure.STATS_ROOT_SELECTOR === '[data-composer-stats]', pure.STATS_ROOT_SELECTOR)
+    pure.STATS_ROOT_SELECTOR === '[data-composer-stats], [data-composer-stat="usage"]', pure.STATS_ROOT_SELECTOR)
 }
 
 console.log(`\n${passes} passed, ${failures} failed`)

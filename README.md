@@ -397,7 +397,7 @@ Windows 上 DSH 给模型的终端工具是 **PowerShell**（工具名 `pwsh`）
 - **为什么「先找 git」**：Git for Windows 不一定装在 `Program Files`（本机就在 `D:\Git`）。只按固定目录找会一边找不到、一边退到 PATH，而 Windows 上 PATH 里的 `bash.exe` 很可能就是 **WSL 的启动器**。
 - **WSL 被硬排除**：`C:\Windows\System32\bash.exe` 与 `…\Microsoft\WindowsApps\bash.exe` 一律不用 —— 它把 `D:\x` 解释成 `/mnt/d/x`，与模型手里的 Windows 路径、工作目录、`%TEMP%` 全都不兼容。只有在它确实存在时，卡片的状态行才会提一句「已排除 N 个 WSL 的 bash.exe」，不会在没装 WSL 的机器上凭空报警。
 - **改完立刻生效**：宿主半会在 `agent/created`（新会话）与设置变更时**遍历所有在跑会话**重新下发，不需要开新会话；切回 PowerShell 会把之前下发的限制**撤销**。
-- **与官方终端逐字对齐的行为**：工具描述、参数与输出 JSON Schema、`[stderr]` 分段、`(no output)` 兜底、标记顺序（沙箱拒绝 → 升级提示 → 超时 → `[killed by signal: X]` **或** `[exit code: N]` 在最末）、终端卡片（exit 状态拆成 pill，可点开看命令 / cwd / 输出）、后台任务（`run_in_background` + `job_output` / `job_kill`）、超时（默认 120s、上限 600s）、输出截断并把完整输出落盘、沙箱约束与 `sandbox_permissions` 升级审批。非零退出**不是错误**，只是末尾一个标记。
+- **与官方终端逐字对齐的行为**：工具描述、参数与输出 JSON Schema、`[stderr]` 分段、`(no output)` 兜底、标记顺序（沙箱拒绝 → 升级提示 → 超时 → `[killed by signal: X]` **或** `[exit code: N]` 在最末）、终端卡片（exit 状态拆成 pill，可点开看命令 / cwd / 输出）、后台任务（`run_in_background` + `job_output` / `job_kill`）、超时（默认 120s、上限 600s）、输出截断并把完整输出落盘、沙箱约束与 `sandbox_permissions` 升级审批。非零退出**不是错误**，只是末尾一个标记。0.33.0 起后台任务使用 DSH 0.4 的 `JobSpec.owner=SessionId`、`toolCall` 与 stdout/stderr `JobOutputSource` 拉取源，`job_output` 可读到流式输出与最终退出码。
 - **失败不伤会话**：探测不到 bash、宿主没有 `subprocess`、某个会话本来就看不到 `pwsh`（此时官方 `restrict` 会拒绝）、非 Windows —— 一律只降级并在状态行写明原因，不抛错、不 veto 别的插件、不影响会话本身。
 - **一个诚实的副作用**：会话内工具面会随档位变化，而**会话历史里可能还留着旧工具名**。如果模型按旧名字调用，会拿到 unknown tool 之类的错 —— 让它换成 `bash` 重试即可（卡片上也写了这句）。
 - **非 Windows**：直接不接管（官方 bash 工具本来就在），卡片显示一行说明。
@@ -406,16 +406,16 @@ Windows 上 DSH 给模型的终端工具是 **PowerShell**（工具名 `pwsh`）
 
 模型侧除了上面那个**一次性**的 `bash` 工具，官方还有一套**会话跨调用存活**的持久终端工具：`terminal_open` / `terminal_read` / `terminal_send` / `terminal_signal` / `terminal_close` / `terminal_list`（REPL、dev server、需要交互输入的程序靠它们）。这一档本插件**常驻挂载**，不需要任何设置项。
 
-- **为什么需要"我们来挂"**：这 6 个工具的包 `@deepseek-ai/dsh-tool-terminal` 官方标为**可选**（`packages/terminal/tool-terminal/README.zh.md`：「需要选择启用」），没有任何 bundle 默认挂它；而且 **0.1.7-rc.2 的桌面版根本没随包发布它** —— `app.asar` 的 284 个 `@deepseek-ai` 包里有 `dsh-terminal`、`dsh-terminal-bash`、`dsh-api-terminal-controller`、`dsh-client-ui-sidebar-terminal`，唯独没有 `dsh-tool-terminal`（全盘无路径痕迹）。所以本插件把它写成自己的依赖（`package.json` 的 `dependencies`，区间 `>=0.1.7-rc.1 <0.1.8`），再由 `cordis.patch.yml` 里一行挂上。
+- **为什么需要"我们来挂"**：这 6 个工具的包 `@deepseek-ai/dsh-tool-terminal` 官方标为**可选**（`packages/terminal/tool-terminal/README.zh.md`：「需要选择启用」），没有任何 bundle 默认挂它；而且 **0.1.7-rc.2 的桌面版根本没随包发布它** —— `app.asar` 的 284 个 `@deepseek-ai` 包里有 `dsh-terminal`、`dsh-terminal-bash`、`dsh-api-terminal-controller`、`dsh-client-ui-sidebar-terminal`，唯独没有 `dsh-tool-terminal`（全盘无路径痕迹）。所以本插件把它写成自己的依赖（0.33.0 的现行窗口见「与官方版本兼容提示」），再由 `cordis.patch.yml` 里一行挂上。
 - **要挂的是三件套，不是一个包**：`cordis.patch.yml` 里插三行 —— ① `@deepseek-ai/dsh-terminal`（提供 `ctx.terminals` 服务）② `@deepseek-ai/dsh-terminal-bash`（注册 `type=shell` 的 PTY 后端）③ `@deepseek-ai/dsh-tool-terminal`（那 6 个模型工具）。**缺一行都不行，而且必须在同一层。**
 - **为什么不能只挂 ③（真机踩到的坑）**：③ 的源码里写着 `const inject = ["terminals", "tools", "systemPrompt"]`，而 ① 在官方组合里只出现在 `sdk-minimal` 与 web-app 的 **minimal 预设**里（`packages/bundle/web-app/presets/minimal.patch.yml` 的 `persistent-shell` 组），standard 预设和 profile 层都没有 —— 于是 ③ 在 desktop profile 这层**静默 pending**：不报错、不白屏、一个工具都不注册，只有模型工具表里空着。（这跟 0.6.2 白屏是同一形状，只是那次发生在客户端半、被启动审计抓住。）**「包能解析到 + 守卫放行」≠「它激活了」**——这条教训写在 `cordis.patch.yml` 顶部。
 - **为什么官方放预设、我们放 profile 层**：官方 minimal 预设用 `cordis:group` + `isolate: { terminals: true }` 给**每个 agent 一份**服务；我们放 profile 层是一份共享服务，会话归属由 API 自己保证（`spawn(owner, …)` 按 owner 隔离、工具里 `requireAgent(exec.agent)`），功能等价。而且 **profile 层注册的模型工具能被 agent 看见** —— 同层的 `@changfenhuang/dsh-genui` 就是这么把 `render_ui` 送进工具表的。
-- **③ 没随应用发布，所以要自己声明依赖**：`@deepseek-ai/dsh-tool-terminal` 在随包发布的那份 `app.asar` 里**不存在**（`dsh-terminal`、`dsh-terminal-bash`、`dsh-api-terminal-controller`、`dsh-client-ui-sidebar-terminal` 都在，唯独没有它；`dsh-web-app` 的依赖里也没声明 ⇒ 从没被安装过），所以写成插件自己的依赖（`package.json` 的 `dependencies`，区间 `>=0.1.7-rc.1 <0.1.8 || >=0.2.0-rc.1 <0.3.0` —— **两个窗口各带 pre 比较器**，否则 `0.2.0-rc.1` 这种 pre 版本用普通区间匹配不上）。① ② 则是**安装目录里就有**的官方包，按包名引用即可解析。
+- **③ 没随应用发布，所以要自己声明依赖**：`@deepseek-ai/dsh-tool-terminal` 在 0.1.7 随包发布的 `app.asar` 里**不存在**（`dsh-terminal`、`dsh-terminal-bash`、`dsh-api-terminal-controller`、`dsh-client-ui-sidebar-terminal` 都在，唯独没有它；`dsh-web-app` 的依赖里也没声明 ⇒ 从没被安装过），所以写成插件自己的依赖（0.33.0 的现行窗口见下方兼容节）。① ② 则是**安装目录里就有**的官方包，按包名引用即可解析。
 - **装的版本要跟「运行时版本」对齐，不是跟桌面壳版本对齐**：DSH 的兼容性预检（`plugin-compatibility.ts`）拿「包的 `@deepseek-ai/dsh-*` peer 区间 vs 运行时版本」比，不满足就**直接给这一行打 `disabled`**（patch 里看不出来，`plugin_manager list_plugins` 里是 `enabled:false / fiberPhase:null`）。而**桌面壳自称的版本不是运行时版本** —— 读 `app.asar` 里 `@deepseek-ai/dsh-app-boot` 的 `version` 才是（本机实测：壳写 `0.1.7-rc.2`，官方包全是 `0.2.0-rc.1`）。本机因此一度整行被静默判掉，换装 `dsh-tool-terminal@0.2.0-rc.1` 后立刻生效。
 - **PTY 的 bash 必须排除 WSL**：`C:\Windows\System32\bash.exe` 与 `…\Microsoft\WindowsApps\bash.exe` 是 WSL 启动器，会把 `D:\x` 解释成 `/mnt/d/x`，与模型手里的 Windows 路径/工作目录全不兼容（上面「默认终端」栏也是硬排除它的）。探测里用 `path.basename/dirname` 判掉这两种；真机实测：排除前 PTY 起成 WSL bash（`pwd` = `/mnt/d/1zcode/dsh插件`），排除后是 Git Bash（`uname -a` = `MINGW64_NT-… Msys`、`pwd` = `/d/1zcode/dsh插件`、`grep`/`head` 都在 `/usr/bin`）。
 - **守卫只能加在 ③ 上**：DSH 的兼容性预检只处理 **peer 版本冲突**，「包装不上 / 解析不到」它不管 ⇒ 会落到 Loader 导入失败 ⇒ 整棵树挂 ⇒ 白屏。所以 ③ 带 `!!js` 自检：解析不到就 `disabled: true`，而**加载器根本不会初始化 disabled 行**，于是「缺包」退化成「这个功能不存在」。① ② **不能**加同一个守卫 —— 守卫用 profile 目录的 `createRequire`，解析不到共享层里的包，加了会把服务永远禁掉。守卫的**基准**取 `DSH_HOME`（有就用）否则 `os.homedir() + '/.dsh'`，再扫 `profiles/node_modules` 与 `profiles/*/node_modules`；`ctx.get('profileContext')` / `DSH_PROFILE_DIR` 只当额外候选且各自 try/catch —— 不依赖 DSH 内部上下文更稳（**更正一句**：先前我把该行不出现归因于"基准取不到"，后来证明真因是上面那条版本不匹配；基准改成这样属于防御性加固，不是那个 bug 的修复）。另两个坑：表达式必须用 `try/catch` 包住（`disabled` 抛错算「条目失败」，一样白屏）；③ 不能带 `group: true`（会迫使加载器初始化 disabled 行）。
 - **shellPath 得自己探**：官方后端默认 `shellPath: '/bin/bash'`（`dsh-terminal-bash/src/config.ts:54`，Windows 上解析不到），所以 ② 用同步 `!!js` 探测（PATH 上那份 git 反推 `…/Git/bin/bash.exe`，加 Program Files / LOCALAPPDATA / msys64 等落点）；探不到就让 `shellPath` 留空并回落官方 pwsh 方言（`resolvePwshPath`）——与插件「找不到 bash 就保持 PowerShell」的策略一致。`timeoutMs` 对齐官方 minimal 预设的 300000。
-- **升级 DSH 时要改那个区间**：`dsh-tool-terminal` 的 peer 精确锁 `0.1.7-rc.2`（7 个官方包）。DSH 换大版本后，要么把依赖区间放宽到新窗口，要么让它被预检禁掉 —— 后者只是这 6 个工具静默消失，不会白屏。`test/terminal-mount.mjs` 有一条断言盯着这个窗口。
+- **升级 DSH 时要改那个区间**：`dsh-tool-terminal` 的 peer 精确锁运行时版本（0.4.0-rc.1 锁 9 个官方包）。DSH 换大版本后，要把依赖区间切到新窗口，否则只是这 6 个工具被预检禁用、静默消失，不会白屏。`test/terminal-mount.mjs` 有一条断言盯着这个窗口；0.33.0 只保留 `>=0.4.0-rc.1 <0.5.0`，原因见兼容节。
 - **与「默认终端」栏互补、互不依赖**：那一栏决定**模型用哪个 shell**（Git Bash / PowerShell），这一档决定**模型有没有持久会话**。档位选 `PowerShell`（插件完全不介入终端）时，这 6 个工具照常在。
 - **客户端不用我们写一行**：官方客户端已经注册了这 6 个工具的 `tool.call.toolview` 渲染位（运行时 Slot 里可见），工具一亮就有官方样式的卡片。
 
@@ -444,12 +444,12 @@ Windows 上 DSH 给模型的终端工具是 **PowerShell**（工具名 `pwsh`）
   （有 5 条"不许碰"的断言盯着）。顺带一句：弹窗自己用的是官方 1 位小数档，所以会有"下面 12.346%、弹窗 12.3%"的口径差，这是选择而不是漏改。
 - **同步无障碍名字**：官方那颗胶囊的 `aria-label` 是 `` `${总数} · 缓存命中 12%` ``。只改可见文字的话，
   **读屏用户听到的还是整数**，所以两处一起改（社区插件没管这一处）。
-- **定位与作用面**：靠官方稳定属性 `[data-composer-stats]`（`StatsPills` 的根元素），**不靠 CSS Modules 类名**（那串带哈希，升级就会变）。
+- **定位与作用面**：靠官方稳定属性定位，**不靠 CSS Modules 类名**（那串带哈希，升级就会变）。旧版（≤0.3.x）整行是 `[data-composer-stats]`；0.4.0-rc.1 起拆成彼此独立的胶囊，缓存命中率在 `[data-composer-stat="usage"]`，两种结构都支持，且只改其中的 `usage` 胶囊。
   - 本插件自己渲染一个 `display:none` 的锚点落在**同一个** composer dock 里，由它往上找"同时装着我和统计行"的最近祖先（上限 6 层），`MutationObserver` 只盯这一小块。页面上有多个 composer 时也只动自己那一个。
   - **刻意不跟社区插件的一处**：它在 `document.body` 上跑 TreeWalker + 观察器，等于给整个页面挂监听（每个流式 token 都会喂它）。本插件宁可功能不生效，也不留一个全页监听。
 - **只改文本，不碰那一行的样式**。参考实现还给那一行写行内 `max-width` 想放宽 260px，**没有移植** —— 它的前提在 DSH 0.1.7 上不成立：`--dsh-chat-content-width` 只作用在消息列与输入卡片上（`.card` / `.composerHero`），而真正包着统计行的 `.dock` / `.composerStack` 没有宽度上限；`.composerHero` 又只在空白会话生效，统计行却只在活动会话里渲染，两者永不同时出现。所以那一行本来就能比聊天列宽得多，而参考实现那个上限反而比可用宽度小 —— 平时不生效、内容极长时还会**比官方更早截断**。完整证据链与撤掉的理由见 `src/client/stats-line.ts` 文件头与 CHANGELOG 的 `[0.7.0]` 节。
 - **关掉会怎样**：把官方那一版**原样写回去**（三位小数退回官方整数档），不留半截状态。
-- **护栏**：`node test/stats-line.mjs`（52 项）盯小数语义、两个字符串变换与"不许碰"的范围；`node test/stats-dom.mjs`（17 项）用**按官方源码复刻的假 DOM** 盯定位与改写范围（这两件坏事都是静默的），并断言"不写任何行内样式"；两条都已进 `npm test`。
+- **护栏**：`node test/stats-line.mjs`（52 项）盯小数语义、两个字符串变换与"不许碰"的范围；`node test/stats-dom.mjs`（27 项）用**按官方源码复刻的假 DOM**（含 0.4.0-rc.1 拆分胶囊的新结构）盯定位与改写范围（这两件坏事都是静默的），并断言"不写任何行内样式"；两条都已进 `npm test`。
   `test/mutation-guards.mjs` 的 `AF`–`AM` 八条变异盯"退化成 `toFixed(3)` / 判据放宽 / 默认改成关 / 扫全页 / 不同步 `aria-label` / 去掉层数上限 / 撤掉的加宽长回来 / 加宽常量重新引入"这八种退化。
 
 ## 金额（输入框下方显示本会话费用 + 设置页可改峰谷单价）
@@ -694,9 +694,9 @@ node build.mjs                    # 产出 lib/index.js + lib/client.js
                                   #   ⚠️ 宿主半会**内联** schemastery / cosmokit：
                                   #   优先用 DSH 检出里的 vendor 副本，检出不在时退到 node_modules
                                   #   里同版本的 npm 包（两者逐字节相同）——CI 上走的就是退路
-npm test                          # 31 个套件；当前 2712 passed, 0 failed（2026-12-18 实测）
+npm test                          # 31 个套件；当前 2726 passed, 0 failed（2026-12-27 实测）
                                   #   走 scripts/run-tests.mjs：顺带把"多少套件/多少条"记进 test/.last-run.json
-npm run test:mutations            # 手动跑：变异测试，证明那套护栏真的在咬人（215 条，须单独跑）
+npm run test:mutations            # 手动跑：变异测试，证明那套护栏真的在咬人（218 条，须单独跑）
                                   #   同样记录结果，供下面的文档门禁核对
 npm run gates                     # 发版门禁三条一起跑：tag 指向 / 包内容 / 文档数字
 npm run check:tag                 #   ① tag 名里的版本 == 该 tag 所指提交里的 package.json 版本
@@ -780,19 +780,19 @@ Remove-Item   "$env:USERPROFILE\.dsh\profiles\web\package.json.lock" -Force
 | **0.2.2-rc.1** | **可用（0.29.3 起）** | 2026-11-04 源码仓库切到 `dsh-v0.2.2-rc.1`、`pnpm build:web` 后真机验证：doctor 8 行 / 29 字段全声明、`bar` 与 `icons` 两种折叠、底部区「账号与其他」、快捷指令面板都正常。**0.2.2 把面板列表的「更多」改成了 `span` 包一颗按钮**，0.29.3 之前会把它当"别人的节点"→ 折叠坏一半（详见 CHANGELOG） |
 | **0.2.2-rc.3** | **可用（0.29.4 起）** | 2026-11-13 仓库切到 `dsh-v0.2.2-rc.3` 后真机验证：面板项从「span 包按钮」变成「div 包按钮」，**已固定的项还多一颗固定开关**；0.29.4 起对这种行只压字号、不设固定宽度 |
 | **0.3.0-rc.1** | **可用（0.31.0 起）** | 2026-12-12 桌面版升到 0.3.0-rc.1 后真机验证（`rc1test` profile）：启动日志**零** `disabling profile plugin row`、自检「持久终端工具 ✓（0.3.0-rc.1）」、「持久终端工具 ✓」、设置页四组九栏、侧边栏「账号与其他」与快捷指令面板均正常。**0.31.0 修的正是这一条**：`dsh-tool-terminal` 的依赖区间原先止于 `<0.3.0`，0.3 上会装到 0.2.1-rc.5 并被宿主整行禁用 |
+| **0.4.0-rc.1** | **可用（0.33.0 起）** | 2026-12-27 在 DSH `0.4.0-rc.1` 的全新临时 profile（base + web-app + dsh-composer-ux）真机验证：pnpm 解析并安装 `dsh-tool-terminal@0.4.0-rc.1`，启动日志零兼容告警，模型工具表有 `bash`、无 `pwsh`，六个 `terminal_*` 全部存在；前台 `bash`、后台 `bash` + `job_output` 实测成功；设置页九栏、快捷指令面板、侧边栏「账号与其他」、金额胶囊与统计行 `79.892%` 均正常。**0.33.0 修的是**：依赖窗口、后台 Job API（不再是 `hooks.readOutput`）、统计胶囊拆分后的 DOM |
 
-**依赖窗口**：`@deepseek-ai/dsh-tool-terminal` 声明为
-`>=0.1.7-rc.1 <0.1.8 || >=0.2.0-rc.1 <0.2.1-alpha.0 || >=0.2.1-alpha.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0`。
+**依赖窗口（0.33.0）**：`@deepseek-ai/dsh-tool-terminal` 只声明
+`>=0.4.0-rc.1 <0.5.0`。表里的更早版本是历史实机记录；0.33.0 的依赖选择针对 0.4.0-rc.1，旧运行时继续用对应的旧版本插件。
 
-⚠️ **为什么预发布线必须单列一段**：semver 下「带预发布的版本」只有在**同号段的比较符也带预发布**时才算被
-满足 —— 旧的 `>=0.2.0-rc.1 <0.3.0` 并不包含 `0.2.1-alpha.2`。后果不只是"装错个版本"：pnpm 会装
-`0.2.0-rc.2`，而宿主对每个插件行做**精确版本对齐检查**（tool-terminal 的 peerDeps 是精确版本），
-于是那一行被直接禁用：
+⚠️ **为什么预发布线必须单列一段、且 0.33.0 不再混写旧窗口**：semver 下「带预发布的版本」只有在**同号段的比较符也带预发布**时才算被满足。真机实测（pnpm 11.28.5）还有第二个坑：把旧窗口与 `>=0.4.0-rc.1 <0.5.0` 用 `||` 拼在一起，虽然 semver 同时满足 rc.5 与 rc.1，pnpm 仍解析到 `0.3.0-rc.5`；而宿主对每个插件行做**精确版本对齐检查**（tool-terminal 的 peerDeps 是精确版本），于是那一行被直接禁用：
 
 ```
 dsh: disabling profile plugin row "composer-ux-tool-terminal":
-  Plugin @deepseek-ai/dsh-tool-terminal@0.2.0-rc.2 is incompatible with dsh 0.2.1-alpha.2
+  Plugin @deepseek-ai/dsh-tool-terminal@0.3.0-rc.5 is incompatible with dsh 0.4.0-rc.1
 ```
+
+只保留 0.4 窗口后，全新 profile 的 `pnpm install` 实测解析为 `@deepseek-ai/dsh-tool-terminal@0.4.0-rc.1`，启动日志零告警；`test/terminal-mount.mjs` 与变异 `BF` 盯住“不要把旧窗口再混进来”。
 
 **升级 DSH 后怎么自查**（都只读，不改任何东西）：
 

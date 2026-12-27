@@ -321,7 +321,7 @@ const cases = [
   {
     name: 'AU 依赖改成通配 *（钉不住官方那套的版本窗口）',
     file: 'package.json',
-    from: '"@deepseek-ai/dsh-tool-terminal": ">=0.1.7-rc.1 <0.1.8 || >=0.2.0-rc.1 <0.2.1-alpha.0 || >=0.2.1-alpha.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0"',
+    from: '"@deepseek-ai/dsh-tool-terminal": ">=0.4.0-rc.1 <0.5.0"',
     to: '"@deepseek-ai/dsh-tool-terminal": "*"',
     test: 'test/terminal-mount.mjs',
     expect: '依赖是区间',
@@ -329,7 +329,7 @@ const cases = [
   {
     name: 'AV 依赖改成钉死单版本（runtime 一升级就装不上对应的官方包）',
     file: 'package.json',
-    from: '"@deepseek-ai/dsh-tool-terminal": ">=0.1.7-rc.1 <0.1.8 || >=0.2.0-rc.1 <0.2.1-alpha.0 || >=0.2.1-alpha.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0"',
+    from: '"@deepseek-ai/dsh-tool-terminal": ">=0.4.0-rc.1 <0.5.0"',
     to: '"@deepseek-ai/dsh-tool-terminal": "0.2.0-rc.1"',
     test: 'test/terminal-mount.mjs',
     expect: '依赖是区间',
@@ -407,12 +407,12 @@ const cases = [
     expect: '只有 WSL 的 System32',
   },
   {
-    name: 'BF 依赖窗口丢掉 0.2.1 的预发布段（0.2.1-alpha.2 上那行会被宿主判不兼容而禁用）',
+    name: 'BF 依赖窗口又混入 0.3 段（pnpm 会挑 0.3.0-rc.5，0.4.0-rc.1 宿主上持久终端行被禁）',
     file: 'package.json',
-    from: '>=0.2.0-rc.1 <0.2.1-alpha.0 || >=0.2.1-alpha.1 <0.3.0 || ',
-    to: '>=0.2.0-rc.1 <0.2.1-alpha.0 || ',
+    from: '"@deepseek-ai/dsh-tool-terminal": ">=0.4.0-rc.1 <0.5.0"',
+    to: '"@deepseek-ai/dsh-tool-terminal": ">=0.3.0-rc.1 <0.4.0 || >=0.4.0-rc.1 <0.5.0"',
     test: 'test/terminal-mount.mjs',
-    expect: '依赖窗口覆盖四个已验证过的运行时',
+    expect: '依赖只保留 0.4.0-rc.1 的预发布窗口',
   },
   {
     name: 'BG 非法单价格子被当成"清空"（价格悄悄回到官方价，用户以为改成功了）',
@@ -1488,7 +1488,7 @@ const cases = [
   {
     name: "ID 市场清单版本与包版本漂了",
     file: "dsh-plugin.json",
-    from: "\"version\": \"0.32.1\",",
+    from: "\"version\": \"0.33.0\",",
     to: "\"version\": \"0.0.0\",",
     test: "test/doctor.mjs",
     expect: "版本一致",
@@ -1807,6 +1807,32 @@ const cases = [
     to: "    ? null\n    : null",
     test: "test/sidebar-footer.mjs",
     expect: "展开态细条插进宿主那条横向行",
+  },
+
+  // ── 0.33.0：适配 DSH 0.4.0-rc.1 ──────────────────────────────────────────────
+  {
+    name: "GC 统计行又只找旧 data-composer-stats 根（rc.1 拆分胶囊后三位小数静默失效）",
+    file: "src/client/stats-line.ts",
+    from: "export const STATS_ROOT_SELECTOR = '[data-composer-stats], [data-composer-stat=\"usage\"]'",
+    to: "export const STATS_ROOT_SELECTOR = '[data-composer-stats]'",
+    test: "test/stats-dom.mjs",
+    expect: "旧根不存在时仍能定位到共同 dock",
+  },
+  {
+    name: "GD 后台任务又把 Agent 对象当 JobSpec.owner（0.4 实测 no live agent）",
+    file: "src/terminal/tool.ts",
+    from: "        ...(owner === undefined || owner === '' ? {} : { owner }),",
+    to: "        owner: exec.agent as never,",
+    test: "test/terminal-policy.mjs",
+    expect: "owner 用 SessionId 字符串",
+  },
+  {
+    name: "GE 后台任务不再提供输出 pull source（0.4 的 job_output 看不到任何输出）",
+    file: "src/terminal/tool.ts",
+    from: "        output: [sourceOf('stdout'), sourceOf('stderr')],",
+    to: "        output: [],",
+    test: "test/terminal-policy.mjs",
+    expect: "output 是 stdout/stderr 两条 JobOutputSource",
   },
 
 ]

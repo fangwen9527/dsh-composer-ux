@@ -70,11 +70,15 @@ class FakeElement {
     this.attrs[name] = String(value)
   }
 
-  /** 只实现我们真查的三个选择器；别的选择器一律返回空（假 DOM 的边界要写明白）。 */
+  /** 只实现我们真查的官方属性选择器（支持逗号分隔的 selector list）；别的返回空。 */
   matches(selector) {
-    if (selector === '[data-composer-stats]') return this.getAttribute('data-composer-stats') !== null
-    if (selector === '[aria-label]') return this.getAttribute('aria-label') !== null
-    return false
+    return selector.split(',').some((part) => {
+      const one = part.trim()
+      if (one === '[data-composer-stats]') return this.getAttribute('data-composer-stats') !== null
+      if (one === '[data-composer-stat="usage"]') return this.getAttribute('data-composer-stat') === 'usage'
+      if (one === '[aria-label]') return this.getAttribute('aria-label') !== null
+      return false
+    })
   }
 
   querySelector(selector) {
@@ -286,6 +290,87 @@ console.log('2. 改写：可见文本与 aria-label 一起换，弹窗与同排�
   pure.rewriteCacheHit(tree.root, '12')
   check('目标值一致时不再写（幂等，观察器不会自己喂自己）',
     cacheTextOf(tree.root).join('|') === before)
+}
+
+// ══════════════ 2b. DSH 0.4.0-rc.1：统计胶囊拆成独立节点 ════════════════════
+//
+// 0.4.0-rc.1 的 StatsPills 不再有 `[data-composer-stats]` 根：activity 与 usage
+// 各自是 `[data-composer-stat="<id>"]` 的兄弟节点，缓存命中率只在 usage 里。
+// 只认旧根会让增强静默落空（真机确实停在整数 50%）；只按 usage 改又必须确认
+// activity / 上下文 / 弹窗 / 另一个 composer 都不动。
+console.log('2b. 0.4.0-rc.1：anchor 是 usage 胶囊的兄弟节点（不再有 data-composer-stats 根）')
+{
+  const slot = new FakeElement('div', { 'data-slot': 'conversation.composer.dock' })
+  const official = new FakeElement('div', { 'data-plugin': '@deepseek-ai/dsh-client-ui-chat', 'data-slot-item': '' })
+
+  const usageAnchor = new FakeElement('span', { 'data-composer-stat': 'usage' })
+  const usageButton = new FakeElement('button', {
+    'aria-haspopup': 'dialog',
+    'aria-label': '45.6K tok · 缓存命中 50%',
+  })
+  const usageLabel = new FakeElement('span')
+  usageLabel.add('45.6K tok', new FakeElement('span').add('·'), '缓存命中 50%')
+  usageButton.add(new FakeElement('svg'), usageLabel)
+  usageAnchor.add(usageButton)
+
+  const activityAnchor = new FakeElement('span', { 'data-composer-stat': 'activity' })
+  const activityButton = new FakeElement('button', { 'aria-label': '1 轮 2 步 · 280 tok/s' })
+  const activityLabel = new FakeElement('span')
+  activityLabel.add('1 轮 2 步', new FakeElement('span').add('·'), '280 tok/s')
+  activityButton.add(new FakeElement('svg'), activityLabel)
+  activityAnchor.add(activityButton)
+  official.add(activityAnchor, usageAnchor)
+
+  const pluginWrapper = new FakeElement('div', { 'data-plugin': 'dsh-composer-ux', 'data-slot-item': '' })
+  const anchor = new FakeElement('span', {
+    'data-composer-ux-stats-anchor': '', hidden: '', 'aria-hidden': 'true',
+  })
+  pluginWrapper.add(anchor)
+  slot.add(official, pluginWrapper)
+
+  const otherSlot = new FakeElement('div', { 'data-slot': 'conversation.composer.dock' })
+  const otherUsage = new FakeElement('span', { 'data-composer-stat': 'usage' })
+  const otherButton = new FakeElement('button', { 'aria-label': '9.0K tok · 缓存命中 88%' })
+  otherButton.add('缓存命中 88%')
+  otherUsage.add(otherButton)
+  otherSlot.add(otherUsage)
+
+  const dialog = new FakeElement('div', { role: 'dialog' })
+  const dl = new FakeElement('dl', { 'data-session-stats-usage': '' })
+  dl.add(new FakeElement('dt').add('缓存命中'), new FakeElement('dd').add('49.4%'))
+  dialog.add(dl)
+
+  check('旧根不存在时仍能定位到共同 dock', pure.hostOf(anchor) === slot)
+  const roots = slot.querySelectorAll(pure.STATS_ROOT_SELECTOR)
+  check('selector 只命中 rc.1 的 usage 胶囊（不误把 activity 当统计根）',
+    roots.length === 1 && roots[0] === usageAnchor, roots.length)
+
+  pure.rewriteCacheHit(usageAnchor, '50.000')
+  check('rc.1 usage 胶囊可见文本变成三位小数',
+    cacheTextOf(usageAnchor).join('|') === '缓存命中 50.000%', cacheTextOf(usageAnchor).join('|'))
+  check('rc.1 usage 胶囊 aria-label 同步',
+    usageButton.getAttribute('aria-label') === '45.6K tok · 缓存命中 50.000%',
+    usageButton.getAttribute('aria-label'))
+  check('rc.1 同排 activity 胶囊原样保留',
+    textOf(activityAnchor) === '1 轮 2 步|·|280 tok/s' && activityButton.getAttribute('aria-label') === '1 轮 2 步 · 280 tok/s',
+    textOf(activityAnchor))
+  check('rc.1 token 总数未被误改', usageLabel.textNodes().some(node => node.nodeValue === '45.6K tok'))
+  check('rc.1 另一个 composer 的 usage 胶囊不受影响',
+    cacheTextOf(otherUsage).join('|') === '缓存命中 88%', cacheTextOf(otherUsage).join('|'))
+  check('rc.1 用量弹窗明细不受影响',
+    dialog.textNodes().map(node => node.nodeValue).join('|') === '缓存命中|49.4%',
+    dialog.textNodes().map(node => node.nodeValue).join('|'))
+
+  pure.rewriteCacheHit(usageAnchor, '50')
+  check('rc.1 关闭增强时能还原成官方整数', cacheTextOf(usageAnchor).join('|') === '缓存命中 50%')
+
+  const compact = new FakeElement('span', { 'data-composer-stat': 'usage' })
+  const compactPill = new FakeElement('span')
+  compactPill.add('缓存命中 50%')
+  compact.add(compactPill)
+  pure.rewriteCacheHit(compact, '50.000')
+  check('rc.1 紧凑档（data-composer-stat=usage）同样放大到三位小数',
+    textOf(compact) === '缓存命中 50.000%', textOf(compact))
 }
 
 // ══════════════ 3. 不碰样式 ═════════════════════════════════════════════════

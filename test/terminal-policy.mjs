@@ -620,19 +620,36 @@ console.log('14. 后台任务')
     bashPath: 'D:/Git/bin/bash.exe', sep: '\\', isAbsolute: p => /^[A-Za-z]:[\\/]/.test(p),
   })
   const value = await tool.execute({ command: 'long', description: 'run long', run_in_background: true }, {
-    callId: 'c', signal: new AbortController().signal, agent: { session: { header: { cwd: 'D:/w' } } },
+    callId: 'c', rootCallId: 'root-c', signal: new AbortController().signal,
+    agent: { session: { header: { cwd: 'D:/w', id: 'session-bg-1' } } },
   })
   check('返回 kind:background + jobId（官方形状）',
     value.kind === 'background' && value.jobId === 'bash-7', JSON.stringify(value))
   check('job 用官方 kind/label（kind 用内置的 bash）',
     started[0].kind === 'bash' && started[0].label === 'long', JSON.stringify({ kind: started[0].kind, label: started[0].label }))
+  check('owner 用 SessionId 字符串，不传 Agent 对象（0.4.0-rc.1 JobSpec 契约）',
+    started[0].owner === 'session-bg-1' && typeof started[0].owner === 'string', JSON.stringify({ owner: started[0].owner }))
+  check('toolCall 带 callId 与 rootCallId（后台任务挂进同一调用树）',
+    started[0].toolCall?.callId === 'c' && started[0].toolCall?.rootCallId === 'root-c', JSON.stringify(started[0].toolCall))
+  const sources = started[0].output ?? []
+  check('output 是 stdout/stderr 两条 JobOutputSource（供注册表 pump 给 job_output）',
+    sources.length === 2 && sources[0].channel === 'stdout' && sources[1].channel === 'stderr',
+    JSON.stringify(sources.map(source => source.channel)))
   check('渲染成交付给模型的那句', tool.output.render({}, value)[0].text === 'started background job bash-7')
   const hooks = started[0].run()
-  check('hooks 形状完整（cancel/done/readOutput）',
-    typeof hooks.cancel === 'function' && typeof hooks.readOutput === 'function' && typeof hooks.done.then === 'function')
-  check('readOutput 读得到增量', hooks.readOutput() === 'tick\n', JSON.stringify(hooks.readOutput()))
+  check('hooks 是 cancel/done；0.4 不再通过 hooks.readOutput 回传输出',
+    typeof hooks.cancel === 'function' && typeof hooks.done.then === 'function' && hooks.readOutput === undefined,
+    JSON.stringify(Object.keys(hooks)))
+  const firstRead = sources[0].read(0)
+  const nextRead = sources[0].read(2)
+  check('stdout pull source 从指定 offset 读得到输出，且游标由注册表掌握',
+    firstRead.text === 'tick\n' && firstRead.nextOffset === 5 && firstRead.lossy === false
+    && nextRead.text === 'ck\n', JSON.stringify({ firstRead, nextRead }))
+  check('stderr pull source 在没有错误输出时返回空档且不推进 offset',
+    sources[1].read(0).text === '' && sources[1].read(0).nextOffset === 0, JSON.stringify(sources[1].read(0)))
   const outcome = await hooks.done
-  check('done 报 exit code（官方 detail 形状）', outcome.status === 'completed' && outcome.detail === 'exit code: 0', JSON.stringify(outcome))
+  check('done 报 exit code（官方 detail + exitCode 形状）',
+    outcome.status === 'completed' && outcome.detail === 'exit code: 0' && outcome.exitCode === 0, JSON.stringify(outcome))
 
   const noJobs = pure.createBashTool({ subprocess: sub }, { bashPath: 'D:/Git/bin/bash.exe' })
   const failed = await noJobs.execute({ command: 'x', description: 'y', run_in_background: true },

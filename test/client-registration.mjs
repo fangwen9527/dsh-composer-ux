@@ -776,8 +776,8 @@ console.log('10. 「统计行」的实现约定：窄域、只改文本、可还
   const codeOf = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
   const entryCode = codeOf(entry)
   const domCode = codeOf(dom)
-  check('定位只用官方属性 data-composer-stats（不用会随升级变的 CSS Modules 类名）',
-    pure.includes("STATS_ROOT_SELECTOR = '[data-composer-stats]'"))
+  check('定位只用官方属性（兼容旧 data-composer-stats 与 0.4 的 data-composer-stat="usage"，不用会随升级变的 CSS Modules 类名）',
+    pure.includes("STATS_ROOT_SELECTOR = '[data-composer-stats], [data-composer-stat=\"usage\"]'"))
   // 扫全页是社区插件 dsh-cache-precision 的做法（`document.body` + TreeWalker），
   // 本插件刻意不跟：那等于给整个页面挂一个 MutationObserver。
   check('只在自己的 composer dock 里找统计行，不扫全页',

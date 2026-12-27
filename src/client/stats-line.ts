@@ -34,8 +34,16 @@
  */
 import { activeSections, type ComposerUxSettings } from '../settings-contract.ts'
 
-/** 官方统计行容器的属性定位：`StatsPills` 的根元素上，紧凑与详细两档都有。 */
-export const STATS_ROOT_SELECTOR = '[data-composer-stats]'
+/**
+ * 官方统计胶囊的属性定位。
+ *
+ * - DSH ≤ 0.3.x：`StatsPills` 把整行包在一个 `[data-composer-stats]` 根里；
+ * - DSH 0.4.0-rc.1 起：拆成独立的 `activity` / `usage` 锚点，
+ *   缓存命中率在 `[data-composer-stat="usage"]` 里（根上的旧属性已不存在）。
+ *
+ * 两个都保留，按稳定语义属性定位，不依赖会随构建变化的 CSS Modules 类名。
+ */
+export const STATS_ROOT_SELECTOR = '[data-composer-stats], [data-composer-stat="usage"]'
 
 /** 官方 `tokenUsage` 投影里本插件要用的三个桶（其余字段不碰）。 */
 export interface TokenUsageLike {

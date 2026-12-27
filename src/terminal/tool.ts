@@ -20,7 +20,7 @@
  *     普通错误，代价是 `info` 少一条注解（已在交接文档中如实记录）。
  */
 import {
-  parseExitStatus, renderBashResult, renderProcessRead,
+  parseExitStatus, renderBashResult,
   type BashRunResult, type ProcessRead, type SandboxFacts,
 } from './render.ts'
 import {
@@ -74,6 +74,8 @@ export interface BashToolArgs {
 /** 结构化窄化出来的执行上下文（只取本工具用得到的字段）。 */
 export interface ToolRunContextLike {
   readonly callId: string
+  /** Root model-requested invocation (DSH 0.4 JobSpec.toolCall requires both). */
+  readonly rootCallId?: string
   readonly signal: AbortSignal
   readonly agent?: {
     readonly session: {
@@ -107,18 +109,33 @@ export interface SubprocessLike {
   }): SubprocessHandleLike
 }
 
-/** 后台 job 的钩子（官方 `JobHooks`）。 */
+/** 后台 job 的钩子（DSH 0.4 `JobHooks`：输出走 pull source，不再由钩子回传）。 */
 export interface JobHooksLike {
   cancel(reason?: string): void
-  done: Promise<{ status: 'completed' | 'killed' | 'failed'; detail?: string }>
-  readOutput?(): string
+  done: Promise<{ status: 'completed' | 'killed' | 'failed'; detail?: string; exitCode?: number }>
+}
+
+/** 一条后台输出流（官方 `JobOutputSource` 的可观测子集）。 */
+export interface JobOutputSourceLike {
+  readonly channel: 'stdout' | 'stderr'
+  read(fromByte: number): { readonly text: string; readonly nextOffset: number; readonly lossy: boolean; readonly spillPath?: string }
+}
+
+/** 创建工具调用的 durable 身份（官方 `JobToolCall`）。 */
+export interface JobToolCallLike {
+  readonly callId: string
+  readonly rootCallId: string
 }
 
 export interface JobsLike {
   start(spec: {
     kind: 'bash'
     label: string
-    owner?: unknown
+    /** DSH 0.4 `JobSpec.owner` 是 SessionId 字符串；传 Agent 对象会被注册表拒绝。 */
+    owner?: string
+    toolCall?: JobToolCallLike
+    /** DSH 0.4 由注册表按 offset 抽取这些来源，模型 `job_output` 才能看到输出。 */
+    output?: readonly JobOutputSourceLike[]
     run(): JobHooksLike
   }): string
 }
@@ -465,29 +482,51 @@ export function createBashTool(
         throw new Error('background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs')
       }
       if (exec.signal.aborted) throw abortedError()
+      const owner = exec.agent?.session.header.id
+      const rootCallId = exec.rootCallId !== undefined && exec.rootCallId !== ''
+        ? exec.rootCallId
+        : exec.callId
+      const toolCall = exec.callId === '' ? undefined : { callId: exec.callId, rootCallId }
+      /**
+       * DSH 0.4 JobSpec 的输出来源：注册表按自己的节拍调用 read(fromByte)，
+       * 写入 job 的 output ring。
+       *
+       * handle 在 run 内才产生，故闭包延迟读取；spawn 尚未发生或失败时返回空档。
+       * readFrom 不消费流，模型 job_output 的游标由 jobs 注册表独立维护。
+       */
+      let liveHandle: SubprocessHandleLike | undefined
+      const sourceOf = (channel: 'stdout' | 'stderr'): JobOutputSourceLike => ({
+        channel,
+        read: (fromByte: number) => {
+          const read = liveHandle?.collected[channel]?.readFrom(fromByte)
+          return read ?? { text: '', nextOffset: fromByte, lossy: false }
+        },
+      })
       const id = jobs.start({
         kind: 'bash',
         label: args.command,
-        ...(exec.agent === undefined ? {} : { owner: exec.agent }),
+        ...(owner === undefined || owner === '' ? {} : { owner }),
+        ...(toolCall === undefined ? {} : { toolCall }),
+        output: [sourceOf('stdout'), sourceOf('stderr')],
         run: () => {
           const controller = new AbortController()
-          let handle: SubprocessHandleLike | undefined
-          const offsets = { stdout: 0, stderr: 0 }
+          liveHandle = undefined
           const done = (async () => {
             try {
-              handle = deps.subprocess.spawn(spawnSpec(argv, workdir ?? process.cwd(), dshEnv, controller.signal))
-              if (controller.signal.aborted) handle.terminate()
-              const outcome = await handle.done
+              liveHandle = deps.subprocess.spawn(spawnSpec(argv, workdir ?? process.cwd(), dshEnv, controller.signal))
+              if (controller.signal.aborted) liveHandle.terminate()
+              const outcome = await liveHandle.done
               if (controller.signal.aborted) {
                 return {
                   status: 'killed' as const,
                   detail: outcome.signal !== null ? `signal: ${outcome.signal}` : 'killed before exit',
                 }
               }
-              return { status: 'completed' as const, detail: `exit code: ${outcome.exitCode ?? 0}` }
+              const exitCode = outcome.exitCode ?? 0
+              return { status: 'completed' as const, detail: `exit code: ${exitCode}`, exitCode }
             } catch (error: unknown) {
               return {
-                status: (controller.signal.aborted && handle === undefined ? 'killed' : 'failed') as 'killed' | 'failed',
+                status: (controller.signal.aborted && liveHandle === undefined ? 'killed' : 'failed') as 'killed' | 'failed',
                 detail: error instanceof Error ? error.message : String(error),
               }
             }
@@ -496,12 +535,9 @@ export function createBashTool(
             cancel: (): void => {
               if (controller.signal.aborted) return
               controller.abort()
-              handle?.terminate()
+              liveHandle?.terminate()
             },
             done,
-            readOutput: (): string => (handle === undefined
-              ? ''
-              : renderProcessRead(readFrame(handle, offsets), undefined, escalationModes)),
           }
         },
       })

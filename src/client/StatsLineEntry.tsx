@@ -4,8 +4,9 @@
  * 为什么走这条路（而不是覆盖官方那个 `stats` 条目自己重画）：官方 `StatsPills` 一颗胶囊
  * 里同时挂着会话统计弹窗、时间胶囊、每轮 token 弹窗、紧凑/详细两档，重画等于把官方 UI
  * 整块抄一遍，之后 DSH 每升一版都要跟着抄。这里只改**那一段文本**，官方其它部分一个字节
- * 都不碰。代价是依赖真实 DOM 结构，所以定位一律走官方**属性**（`data-composer-stats`），
- * 不走 CSS Modules 的类名（那串带哈希，升级就会变）。
+ * 都不碰。代价是依赖真实 DOM 结构，所以定位一律走官方**属性**：
+ * 旧版整行 `[data-composer-stats]`，0.4.0-rc.1 起拆分后的 usage 胶囊
+ * `[data-composer-stat="usage"]`；不走 CSS Modules 的类名（那串带哈希，升级就会变）。
  *
  * 作用范围（用户 2026-09-28 拍板）：**只改输入框下方这一行**（含它的 `aria-label`）。
  * 两处统计弹窗里的百分比保持官方原样——它们的 `<dt>` / `<dd>` 是两个节点，拼起来是
@@ -63,10 +64,12 @@ export function StatsLineEntry({ useLive, useProjection }: StatsLineEntryProps):
     let timer: ReturnType<typeof setTimeout> | undefined
 
     const apply = (): void => {
-      const stats = host.querySelector(STATS_ROOT_SELECTOR)
-      // 这一轮统计行还没渲染出来（没有计费输入时官方整个节点都不存在）—— 无事可做。
-      if (stats === null) return
-      if (target !== null) rewriteCacheHit(stats, target)
+      const stats = host.querySelectorAll(STATS_ROOT_SELECTOR)
+      // 这一轮统计胶囊还没渲染出来（没有计费输入时官方整个节点都不存在）—— 无事可做。
+      if (stats.length === 0) return
+      if (target !== null) {
+        for (const statsRoot of stats) rewriteCacheHit(statsRoot, target)
+      }
     }
 
     apply()
